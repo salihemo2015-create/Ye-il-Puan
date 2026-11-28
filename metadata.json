@@ -1,0 +1,6 @@
+{
+  "name": "Yeşil Puan V2",
+  "description": "Okul geri dönüşüm kutusu, RFID ve yapay zeka destekli atık doğrulama, karbon laboratuvarı ve öğrenci ödül platformu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
