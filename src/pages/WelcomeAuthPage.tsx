@@ -55,6 +55,8 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
   );
 
   const [submitting, setSubmitting] = useState(false);
+  const [resendingConfirmation, setResendingConfirmation] = useState(false);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -89,12 +91,14 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
     setMode(next);
     setErrorMsg(null);
     setInfoMsg(null);
+    setAuthErrorCode(null);
   };
 
   const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    setAuthErrorCode(null);
     if (!loginEmail.trim() || !loginPassword) {
       setErrorMsg('E-posta ve şifre alanlarını doldurun.');
       return;
@@ -107,9 +111,35 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
       });
       onStudentAuth(res.access_token);
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'Oturum açılamadı.');
+      if (err instanceof ApiError) {
+        setErrorMsg(err.message);
+        setAuthErrorCode(err.code);
+      } else {
+        setErrorMsg('Oturum açılamadı.');
+      }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    if (!loginEmail.trim()) {
+      setErrorMsg('Önce kayıt olduğunuz e-posta adresini girin.');
+      return;
+    }
+    setResendingConfirmation(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.post<{ message: string }>('/api/auth/student-resend-confirmation', {
+        email: loginEmail.trim(),
+      });
+      setInfoMsg(res.message);
+      setAuthErrorCode(null);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Doğrulama e-postası gönderilemedi.');
+      if (err instanceof ApiError) setAuthErrorCode(err.code);
+    } finally {
+      setResendingConfirmation(false);
     }
   };
 
@@ -117,6 +147,7 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    setAuthErrorCode(null);
 
     if (fullName.trim().length < 3) {
       setErrorMsg('Ad soyad en az 3 karakter olmalıdır.');
@@ -165,7 +196,12 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
         onStudentAuth(res.access_token);
       }
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'Kayıt işlemi başarısız.');
+      if (err instanceof ApiError) {
+        setErrorMsg(err.message);
+        setAuthErrorCode(err.code);
+      } else {
+        setErrorMsg('Kayıt işlemi başarısız.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -354,7 +390,19 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
               className="mb-5 p-3.5 rounded-xl bg-[#D95757]/10 border border-[#D95757]/30 flex items-start gap-2.5 text-sm text-[#19372A]"
             >
               <AlertCircle className="w-4 h-4 text-[#D95757] shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+              <div className="min-w-0">
+                <span>{errorMsg}</span>
+                {mode === 'student_login' && authErrorCode === 'EMAIL_NOT_CONFIRMED' && (
+                  <button
+                    type="button"
+                    onClick={handleResendConfirmation}
+                    disabled={resendingConfirmation || submitting}
+                    className="block mt-2 text-sm font-semibold text-[#178653] underline underline-offset-2 disabled:opacity-60"
+                  >
+                    {resendingConfirmation ? 'Gönderiliyor...' : 'Doğrulama e-postasını yeniden gönder'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
