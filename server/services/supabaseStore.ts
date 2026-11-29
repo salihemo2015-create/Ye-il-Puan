@@ -1,4 +1,5 @@
-import { getSupabaseAdmin, getSupabaseAnon } from './supabaseAdmin';
+import { createSupabaseAuthClient, getSupabaseAdmin } from './supabaseAdmin';
+import { classifySupabaseAuthError } from './authErrors';
 import {
   calculateCo2eAvoidedG,
   calculateEstimatedWeightG,
@@ -78,27 +79,31 @@ export class SupabaseStore {
   }
 
   async registerStudent(input: { fullName: string; email: string; password: string; classId: string; uidRaw: string }) {
+    const authClient = createSupabaseAuthClient();
+    if (!authClient) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
+
     const emailNorm = input.email.trim().toLowerCase();
     const uidNorm = normalizeUid(input.uidRaw);
     if (uidNorm.length < 4) throw new Error('INVALID_UID');
 
-    const { data: cls } = await this.sb
+    const { data: cls, error: classError } = await this.sb
       .from('classes')
       .select('id, name')
       .eq('id', input.classId)
       .eq('is_active', true)
       .maybeSingle();
+    if (classError) throw new Error('STORAGE_QUERY_FAILED');
     if (!cls) throw new Error('CLASS_NOT_FOUND');
 
-    const { data: existingUid } = await this.sb
+    const { data: existingUid, error: uidLookupError } = await this.sb
       .from('rfid_cards')
       .select('id')
       .eq('uid_norm', uidNorm)
       .maybeSingle();
+    if (uidLookupError) throw new Error('STORAGE_QUERY_FAILED');
     if (existingUid) throw new Error('UID_EXISTS');
 
-    const anon = getSupabaseAnon() || this.sb;
-    const { data: authData, error: authErr } = await anon.auth.signUp({
+    const { data: authData, error: authErr } = await authClient.auth.signUp({
       email: emailNorm,
       password: input.password,
       options: {
@@ -109,9 +114,22 @@ export class SupabaseStore {
       },
     });
     if (authErr) {
-      if (authErr.message.toLowerCase().includes('already')) throw new Error('EMAIL_EXISTS');
-      throw new Error(authErr.message);
+      if (
+        authErr.code === 'user_already_exists' ||
+        authErr.message.toLowerCase().includes('already registered') ||
+        authErr.message.toLowerCase().includes('already exists')
+      ) {
+        throw new Error('EMAIL_EXISTS');
+      }
+      throw new Error(classifySupabaseAuthError(authErr));
     }
+
+    // Supabase may return an obfuscated user with an empty identities array
+    // when email-enumeration protection is enabled and the address already exists.
+    if (authData.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+      throw new Error('EMAIL_EXISTS');
+    }
+
     const userId = authData.user?.id;
     if (!userId) throw new Error('SIGNUP_FAILED');
 
@@ -122,9 +140,15 @@ export class SupabaseStore {
       uid_masked: uidMasked,
       status: 'pending',
     });
+
     if (cardErr) {
+      // Do not leave an Auth user behind when the separate RFID insert fails.
+      const { error: cleanupError } = await this.sb.auth.admin.deleteUser(userId);
+      if (cleanupError) {
+        console.error('[SupabaseStore] Could not clean up incomplete student registration:', cleanupError.message);
+      }
       if (cardErr.code === '23505') throw new Error('UID_EXISTS');
-      throw new Error(cardErr.message);
+      throw new Error('RFID_SAVE_FAILED');
     }
 
     return {
@@ -142,18 +166,25 @@ export class SupabaseStore {
   }
 
   async loginStudent(email: string, password: string) {
-    const anon = getSupabaseAnon();
-    if (!anon) throw new Error('SUPABASE_ANON_KEY_MISSING');
-    const { data, error } = await anon.auth.signInWithPassword({
+    // Use a request-scoped client so one student's sign-in session is never
+    // retained on a shared server-side Supabase client.
+    const authClient = createSupabaseAuthClient();
+    if (!authClient) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
+
+    const { data, error } = await authClient.auth.signInWithPassword({
       email: email.trim().toLowerCase(),
       password,
     });
-    if (error || !data.user || !data.session) {
-      throw new Error('INVALID_CREDENTIALS');
-    }
+
+    if (error) throw new Error(classifySupabaseAuthError(error));
+    if (!data.user) throw new Error('INVALID_CREDENTIALS');
+    if (!data.session) throw new Error('EMAIL_NOT_CONFIRMED');
+
     const profile = await this.getProfileById(data.user.id);
-    if (!profile || !profile.is_active) throw new Error('ACCOUNT_DISABLED');
+    if (!profile) throw new Error('PROFILE_NOT_FOUND');
+    if (!profile.is_active) throw new Error('ACCOUNT_DISABLED');
     if (profile.role !== 'student') throw new Error('ROLE_FORBIDDEN');
+
     return {
       profile,
       access_token: data.session.access_token,
@@ -170,11 +201,12 @@ export class SupabaseStore {
   }
 
   async getProfileById(userId: string): Promise<ProfileRecord | null> {
-    const { data } = await this.sb
+    const { data, error } = await this.sb
       .from('profiles')
       .select('*, classes(name)')
       .eq('id', userId)
       .maybeSingle();
+    if (error) throw new Error('PROFILE_LOOKUP_FAILED');
     if (!data) return null;
     const clsRel = (data as Record<string, unknown>).classes as { name?: string } | null;
     return {
