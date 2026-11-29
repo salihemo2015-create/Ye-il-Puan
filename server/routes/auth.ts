@@ -11,7 +11,7 @@ import {
   setAdminCookie,
 } from '../middleware/auth';
 import { getStorageMode, getStore } from '../services/db';
-import { createSupabaseAuthClient, getSupabaseAnon } from '../services/supabaseAdmin';
+import { createSupabaseAuthClient } from '../services/supabaseAdmin';
 import { classifySupabaseAuthError } from '../services/authErrors';
 
 export const authRouter = Router();
@@ -109,7 +109,27 @@ authRouter.post('/auth/student-register', authRateLimit, async (req, res) => {
       res.status(400).json({ error: 'INVALID_UID', message: 'Geçersiz RFID UID formatı.' });
       return;
     }
-    res.status(500).json({ error: 'REGISTER_FAILED', message: msg });
+    if (msg === 'SUPABASE_AUTH_NOT_CONFIGURED') {
+      res.status(503).json({ error: msg, message: 'Kayıt servisi sunucuda yapılandırılmamış.' });
+      return;
+    }
+    if (msg === 'AUTH_RATE_LIMITED') {
+      res.status(429).json({ error: msg, message: 'Çok fazla kayıt denemesi yapıldı. Biraz sonra tekrar deneyin.' });
+      return;
+    }
+    if (msg === 'AUTH_PROVIDER_UNAVAILABLE' || msg === 'STORAGE_QUERY_FAILED') {
+      res.status(503).json({ error: msg, message: 'Kayıt servisine şu anda ulaşılamıyor. Biraz sonra tekrar deneyin.' });
+      return;
+    }
+    if (msg === 'AUTH_PROVIDER_ERROR') {
+      res.status(502).json({ error: msg, message: 'E-posta kayıt servisi bir hata verdi. Lütfen daha sonra tekrar deneyin.' });
+      return;
+    }
+    if (msg === 'RFID_SAVE_FAILED') {
+      res.status(500).json({ error: msg, message: 'Hesap kaydı tamamlanamadı. Lütfen aynı e-posta ile tekrar kayıt olmadan önce yöneticiye bildirin.' });
+      return;
+    }
+    res.status(500).json({ error: 'REGISTER_FAILED', message: 'Kayıt işlemi tamamlanamadı. Lütfen daha sonra tekrar deneyin.' });
   }
 });
 
@@ -198,6 +218,9 @@ authRouter.post('/auth/student-resend-confirmation', authRateLimit, async (req, 
     const { error } = await authClient.auth.resend({
       type: 'signup',
       email: parsed.data.email.trim().toLowerCase(),
+      options: {
+        ...(env.appOrigin ? { emailRedirectTo: `${env.appOrigin}/` } : {}),
+      },
     });
 
     if (error) {
