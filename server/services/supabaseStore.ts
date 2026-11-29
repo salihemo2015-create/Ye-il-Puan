@@ -121,10 +121,63 @@ export class SupabaseStore {
     if (!authClient) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
 
     const emailNorm = input.email.trim().toLowerCase();
+
+    // Existing student emails use this form as a convenient sign-in path:
+    // verify the existing password and return a session instead of rejecting
+    // the student with a generic "email already exists" message.
+    const { data: existingProfile, error: profileLookupErr } = await this.sb
+      .from('profiles')
+      .select('id')
+      .ilike('email', emailNorm)
+      .maybeSingle();
+    if (profileLookupErr) throw new Error('STORAGE_QUERY_FAILED');
+
+    if (existingProfile?.id) {
+      const existingAuthUser = await this.sb.auth.admin.getUserById(existingProfile.id).catch(() => null);
+      const existingUser = existingAuthUser?.data?.user;
+      if (existingUser && !existingUser.email_confirmed_at) {
+        throw new SupabaseAuthFlowError('EMAIL_EXISTS_UNCONFIRMED', {
+          supabaseCode: 'user_already_exists',
+          httpStatus: 409,
+        });
+      }
+
+      const { data: existingLogin, error: existingLoginError } = await authClient.auth.signInWithPassword({
+        email: emailNorm,
+        password: input.password,
+      });
+      if (existingLoginError) {
+        const detail = extractSupabaseAuthErrorDetail(existingLoginError);
+        throw new SupabaseAuthFlowError(detail.appCode, {
+          supabaseCode: detail.supabaseCode,
+          httpStatus: detail.httpStatus,
+        });
+      }
+      if (!existingLogin.user || !existingLogin.session) throw new Error('AUTH_PROVIDER_ERROR');
+
+      const profile = await this.getProfileById(existingLogin.user.id);
+      if (!profile) throw new Error('PROFILE_NOT_FOUND');
+      if (!profile.is_active) throw new Error('ACCOUNT_DISABLED');
+      if (profile.role !== 'student') throw new Error('ROLE_FORBIDDEN');
+
+      return {
+        id: profile.id,
+        full_name: profile.full_name,
+        email: profile.email,
+        class_id: profile.class_id,
+        class_name: profile.class_name,
+        role: profile.role,
+        uid_masked: null as string | null,
+        rfid_status: null as 'pending' | null,
+        email_confirmation_required: false,
+        access_token: existingLogin.session.access_token,
+      };
+    }
+
     const uidNorm = normalizeUid(input.uidRaw);
     if (uidNorm.length < 4) throw new Error('INVALID_UID');
 
-    // 1. Verify active class
+    // 1. Verify active class for a genuinely new student account
     const { data: cls, error: classError } = await this.sb
       .from('classes')
       .select('id, name')
@@ -143,30 +196,7 @@ export class SupabaseStore {
     if (uidLookupError) throw new Error('STORAGE_QUERY_FAILED');
     if (existingUid) throw new Error('UID_EXISTS');
 
-    // 3. Guard against duplicate/unconfirmed existing profile so Supabase signUp()
-    // never silently accepts a different password on an unconfirmed account.
-    const { data: existingProfile, error: profileLookupErr } = await this.sb
-      .from('profiles')
-      .select('id')
-      .ilike('email', emailNorm)
-      .maybeSingle();
-    if (profileLookupErr) throw new Error('STORAGE_QUERY_FAILED');
-    if (existingProfile?.id) {
-      const existingAuthUser = await this.sb.auth.admin.getUserById(existingProfile.id).catch(() => null);
-      const isConfirmed = Boolean(existingAuthUser?.data?.user?.email_confirmed_at);
-      if (existingAuthUser?.data?.user && !isConfirmed) {
-        throw new SupabaseAuthFlowError('EMAIL_EXISTS_UNCONFIRMED', {
-          supabaseCode: 'user_already_exists',
-          httpStatus: 409,
-        });
-      }
-      throw new SupabaseAuthFlowError('EMAIL_EXISTS', {
-        supabaseCode: 'user_already_exists',
-        httpStatus: 409,
-      });
-    }
-
-    // 4. Create Auth user strictly via request-scoped ANON client
+    // 3. Create Auth user strictly via request-scoped ANON client
     const { data: authData, error: authErr } = await authClient.auth.signUp({
       email: emailNorm,
       password: input.password,
