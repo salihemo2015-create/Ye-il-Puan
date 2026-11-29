@@ -1,3 +1,4 @@
+import { env } from '../config/env';
 import { createSupabaseAuthClient, getSupabaseAdmin } from './supabaseAdmin';
 import { classifySupabaseAuthError } from './authErrors';
 import {
@@ -107,6 +108,7 @@ export class SupabaseStore {
       email: emailNorm,
       password: input.password,
       options: {
+        ...(env.appOrigin ? { emailRedirectTo: `${env.appOrigin}/` } : {}),
         data: {
           full_name: input.fullName.trim(),
           class_id: input.classId,
