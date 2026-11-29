@@ -222,8 +222,14 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
         setAuthErrorCode(err.code);
-        if (err.code === 'EMAIL_EXISTS_UNCONFIRMED') {
-          setPendingConfirmationEmail(regEmail.trim().toLowerCase());
+        if (err.code === 'EMAIL_EXISTS_UNCONFIRMED' || err.code === 'EMAIL_NOT_CONFIRMED') {
+          const normalizedEmail = regEmail.trim().toLowerCase();
+          setPendingConfirmationEmail(normalizedEmail);
+          setLoginEmail(normalizedEmail);
+          setMode('student_login');
+        } else if (err.code === 'INVALID_CREDENTIALS') {
+          setLoginEmail(regEmail.trim().toLowerCase());
+          setMode('student_login');
         }
       } else {
         setErrorMsg('Kayıt işlemi başarısız.');
