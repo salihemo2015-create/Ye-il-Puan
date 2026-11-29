@@ -11,7 +11,8 @@ import {
   setAdminCookie,
 } from '../middleware/auth';
 import { getStorageMode, getStore } from '../services/db';
-import { getSupabaseAnon } from '../services/supabaseAdmin';
+import { createSupabaseAuthClient, getSupabaseAnon } from '../services/supabaseAdmin';
+import { classifySupabaseAuthError } from '../services/authErrors';
 
 export const authRouter = Router();
 
@@ -120,8 +121,7 @@ authRouter.post('/auth/student-login', authRateLimit, async (req, res) => {
   }
 
   try {
-    const store = getStore();
-    const result = await store.loginStudent(parsed.data.email, parsed.data.password);
+    const result = await getStore().loginStudent(parsed.data.email, parsed.data.password);
     if ('access_token' in result) {
       res.json({
         access_token: result.access_token,
@@ -135,16 +135,94 @@ authRouter.post('/auth/student-login', authRateLimit, async (req, res) => {
       });
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Giriş başarısız.';
-    if (msg === 'ROLE_FORBIDDEN') {
+    const code = err instanceof Error ? err.message : 'AUTH_PROVIDER_ERROR';
+
+    if (code === 'ROLE_FORBIDDEN') {
       res.status(403).json({ error: 'ROLE_FORBIDDEN', message: 'Yönetici hesapları bu ekrandan giriş yapamaz.' });
       return;
     }
-    if (msg === 'ACCOUNT_DISABLED') {
+    if (code === 'ACCOUNT_DISABLED') {
       res.status(403).json({ error: 'ACCOUNT_DISABLED', message: 'Hesabınız yönetici tarafından pasife alınmış.' });
       return;
     }
-    res.status(401).json({ error: 'INVALID_CREDENTIALS', message: 'E-posta veya şifre hatalı.' });
+    if (code === 'EMAIL_NOT_CONFIRMED') {
+      res.status(403).json({
+        error: 'EMAIL_NOT_CONFIRMED',
+        message: 'E-posta adresiniz henüz doğrulanmamış. Gelen kutusu ve spam klasörünüzü kontrol edin; aşağıdaki düğmeyle yeni doğrulama bağlantısı isteyebilirsiniz.',
+      });
+      return;
+    }
+    if (code === 'INVALID_CREDENTIALS') {
+      res.status(401).json({ error: 'INVALID_CREDENTIALS', message: 'E-posta veya şifre hatalı.' });
+      return;
+    }
+    if (code === 'AUTH_RATE_LIMITED') {
+      res.status(429).json({ error: 'AUTH_RATE_LIMITED', message: 'Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar deneyin.' });
+      return;
+    }
+    if (code === 'SUPABASE_AUTH_NOT_CONFIGURED') {
+      res.status(503).json({ error: code, message: 'Kimlik doğrulama servisi sunucuda yapılandırılamamış.' });
+      return;
+    }
+    if (code === 'AUTH_PROVIDER_UNAVAILABLE' || code === 'PROFILE_LOOKUP_FAILED') {
+      res.status(503).json({ error: code, message: 'Kimlik doğrulama servisine şu anda ulaşılamıyor. Biraz sonra tekrar deneyin.' });
+      return;
+    }
+    if (code === 'PROFILE_NOT_FOUND') {
+      res.status(409).json({
+        error: code,
+        message: 'Hesabınız oluşturulmuş ancak öğrenci profili bulunamadı. Yeni hesap açmayı tekrar denemeyin; yöneticinize başvurun.',
+      });
+      return;
+    }
+
+    console.error('[Auth] Student login failed:', code);
+    res.status(502).json({ error: 'AUTH_PROVIDER_ERROR', message: 'Giriş hizmeti beklenmeyen bir hata verdi. Lütfen daha sonra tekrar deneyin.' });
+  }
+});
+
+authRouter.post('/auth/student-resend-confirmation', authRateLimit, async (req, res) => {
+  const parsed = z.object({ email: z.string().trim().email('Geçerli bir e-posta girin.') }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Geçerli bir e-posta adresi girin.' });
+    return;
+  }
+
+  const authClient = createSupabaseAuthClient();
+  if (!authClient) {
+    res.status(503).json({ error: 'SUPABASE_AUTH_NOT_CONFIGURED', message: 'E-posta doğrulama servisi yapılandırılmamış.' });
+    return;
+  }
+
+  try {
+    const { error } = await authClient.auth.resend({
+      type: 'signup',
+      email: parsed.data.email.trim().toLowerCase(),
+    });
+
+    if (error) {
+      const code = classifySupabaseAuthError(error);
+      if (code === 'AUTH_RATE_LIMITED') {
+        res.status(429).json({ error: code, message: 'Çok sık e-posta istendi. Birkaç dakika sonra tekrar deneyin.' });
+        return;
+      }
+      if (code === 'AUTH_PROVIDER_UNAVAILABLE') {
+        res.status(503).json({ error: code, message: 'E-posta servisine şu anda ulaşılamıyor.' });
+        return;
+      }
+      // Keep this response generic to avoid revealing whether an address exists.
+      if (!/already confirmed|user not found|not found/i.test(error.message)) {
+        console.error('[Auth] Confirmation resend failed:', code);
+      }
+    }
+
+    res.json({
+      ok: true,
+      message: 'Adres sistemde doğrulama bekliyorsa yeni bağlantı gönderildi. Gelen kutusu ve spam klasörünü kontrol edin.',
+    });
+  } catch (err) {
+    console.error('[Auth] Confirmation resend failed:', err instanceof Error ? err.message : 'unknown');
+    res.status(502).json({ error: 'AUTH_PROVIDER_ERROR', message: 'Doğrulama e-postası şu anda gönderilemedi.' });
   }
 });
 
@@ -155,20 +233,21 @@ authRouter.post('/auth/student-reset-password', authRateLimit, async (req, res) 
     return;
   }
 
-  const anon = getSupabaseAnon();
-  if (!anon) {
-    res.json({
-      ok: true,
-      message:
-        'Yerel önizleme modunda e-posta servisi bağlı değildir. Supabase yapılandırıldığında şifre sıfırlama bağlantısı otomatik gönderilir.',
+  const authClient = createSupabaseAuthClient();
+  if (!authClient) {
+    res.status(503).json({
+      error: 'SUPABASE_AUTH_NOT_CONFIGURED',
+      message: 'Şifre sıfırlama servisi yapılandırılmamış.',
     });
     return;
   }
 
   const redirectTo = env.appOrigin ? `${env.appOrigin}/` : undefined;
-  const { error } = await anon.auth.resetPasswordForEmail(parsed.data.email, { redirectTo });
+  const { error } = await authClient.auth.resetPasswordForEmail(parsed.data.email.trim().toLowerCase(), { redirectTo });
   if (error) {
-    res.status(400).json({ error: 'RESET_FAILED', message: 'Şifre sıfırlama isteği gönderilemedi.' });
+    const code = classifySupabaseAuthError(error);
+    const status = code === 'AUTH_RATE_LIMITED' ? 429 : 502;
+    res.status(status).json({ error: code, message: 'Şifre sıfırlama bağlantısı şu anda gönderilemedi. Daha sonra tekrar deneyin.' });
     return;
   }
   res.json({ ok: true, message: 'Şifre sıfırlama bağlantısı e-posta adresinize gönderildi.' });
