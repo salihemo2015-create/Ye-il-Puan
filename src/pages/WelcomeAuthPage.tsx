@@ -188,6 +188,7 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
       });
 
       if (res.email_confirmation_required || !res.access_token) {
+        setLoginEmail(regEmail.trim().toLowerCase());
         setInfoMsg(
           'Kaydınız oluşturuldu. E-posta doğrulama bağlantısını onayladıktan sonra giriş yapabilirsiniz; RFID kartınız da yönetici onayı bekliyor.'
         );
