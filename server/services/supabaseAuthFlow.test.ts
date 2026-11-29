@@ -350,16 +350,31 @@ test('Registration scenarios 6-10: duplicate confirmed, duplicate unconfirmed, o
     classId: 'cls-9a',
     uidRaw: 'DE112233',
   });
+  // A confirmed existing student can use the registration form to sign in.
+  // The existing RFID UID and an inactive class value do not create a second card
+  // or block authentication; the stored account data remains authoritative.
+  const duplicateLogin = await hConf.store.registerStudent({
+    fullName: 'Mert Arslan',
+    email: 'MERT@OKUL.EDU.TR',
+    password: 'OldPassword123',
+    classId: 'cls-inactive',
+    uidRaw: 'DE112233',
+  });
+  assert.equal(duplicateLogin.email, 'mert@okul.edu.tr');
+  assert.equal(duplicateLogin.email_confirmation_required, false);
+  assert.ok(duplicateLogin.access_token);
+  assert.equal(hConf.rfidCards.length, 1);
+
   await assert.rejects(
     () =>
       hConf.store.registerStudent({
         fullName: 'Mert Arslan',
         email: 'mert@okul.edu.tr',
-        password: 'OldPassword123',
+        password: 'WrongPassword123',
         classId: 'cls-9a',
         uidRaw: 'DE445566',
       }),
-    /EMAIL_EXISTS/
+    /INVALID_CREDENTIALS/
   );
 
   // 8. Obfuscated existing user (identities: []) when no profile row exists
