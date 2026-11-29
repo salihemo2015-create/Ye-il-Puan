@@ -1,6 +1,7 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { env } from '../config/env';
 import { createSupabaseAuthClient, getSupabaseAdmin } from './supabaseAdmin';
-import { classifySupabaseAuthError } from './authErrors';
+import { extractSupabaseAuthErrorDetail, SupabaseAuthFlowError } from './authErrors';
 import {
   calculateCo2eAvoidedG,
   calculateEstimatedWeightG,
@@ -29,11 +30,31 @@ import type {
   RfidCardRecord,
 } from './types';
 
+export interface SupabaseStoreDeps {
+  getAdminClient?: () => SupabaseClient | null;
+  createAuthClient?: () => SupabaseClient | null;
+  profileCheckDelayMs?: number;
+}
+
 export class SupabaseStore {
+  private readonly getAdminClientFn: () => SupabaseClient | null;
+  private readonly createAuthClientFn: () => SupabaseClient | null;
+  private readonly profileCheckDelayMs: number;
+
+  constructor(deps: SupabaseStoreDeps = {}) {
+    this.getAdminClientFn = deps.getAdminClient || getSupabaseAdmin;
+    this.createAuthClientFn = deps.createAuthClient || createSupabaseAuthClient;
+    this.profileCheckDelayMs = deps.profileCheckDelayMs ?? 120;
+  }
+
   private get sb() {
-    const client = getSupabaseAdmin();
-    if (!client) throw new Error('SUPABASE_NOT_CONFIGURED');
+    const client = this.getAdminClientFn();
+    if (!client) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
     return client;
+  }
+
+  private createAuthClient() {
+    return this.createAuthClientFn();
   }
 
   hasClaimedAdmin(): boolean {
@@ -79,14 +100,31 @@ export class SupabaseStore {
     return data as ClassRecord;
   }
 
+  private async verifyProfileCreated(userId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data, error } = await this.sb
+        .from('profiles')
+        .select('id')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) throw new Error('STORAGE_QUERY_FAILED');
+      if (data?.id) return true;
+      if (attempt === 0 && this.profileCheckDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.profileCheckDelayMs));
+      }
+    }
+    return false;
+  }
+
   async registerStudent(input: { fullName: string; email: string; password: string; classId: string; uidRaw: string }) {
-    const authClient = createSupabaseAuthClient();
+    const authClient = this.createAuthClient();
     if (!authClient) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
 
     const emailNorm = input.email.trim().toLowerCase();
     const uidNorm = normalizeUid(input.uidRaw);
     if (uidNorm.length < 4) throw new Error('INVALID_UID');
 
+    // 1. Verify active class
     const { data: cls, error: classError } = await this.sb
       .from('classes')
       .select('id, name')
@@ -96,6 +134,7 @@ export class SupabaseStore {
     if (classError) throw new Error('STORAGE_QUERY_FAILED');
     if (!cls) throw new Error('CLASS_NOT_FOUND');
 
+    // 2. Verify RFID UID uniqueness before creating Auth user
     const { data: existingUid, error: uidLookupError } = await this.sb
       .from('rfid_cards')
       .select('id')
@@ -104,6 +143,30 @@ export class SupabaseStore {
     if (uidLookupError) throw new Error('STORAGE_QUERY_FAILED');
     if (existingUid) throw new Error('UID_EXISTS');
 
+    // 3. Guard against duplicate/unconfirmed existing profile so Supabase signUp()
+    // never silently accepts a different password on an unconfirmed account.
+    const { data: existingProfile, error: profileLookupErr } = await this.sb
+      .from('profiles')
+      .select('id')
+      .ilike('email', emailNorm)
+      .maybeSingle();
+    if (profileLookupErr) throw new Error('STORAGE_QUERY_FAILED');
+    if (existingProfile?.id) {
+      const existingAuthUser = await this.sb.auth.admin.getUserById(existingProfile.id).catch(() => null);
+      const isConfirmed = Boolean(existingAuthUser?.data?.user?.email_confirmed_at);
+      if (existingAuthUser?.data?.user && !isConfirmed) {
+        throw new SupabaseAuthFlowError('EMAIL_EXISTS_UNCONFIRMED', {
+          supabaseCode: 'user_already_exists',
+          httpStatus: 409,
+        });
+      }
+      throw new SupabaseAuthFlowError('EMAIL_EXISTS', {
+        supabaseCode: 'user_already_exists',
+        httpStatus: 409,
+      });
+    }
+
+    // 4. Create Auth user strictly via request-scoped ANON client
     const { data: authData, error: authErr } = await authClient.auth.signUp({
       email: emailNorm,
       password: input.password,
@@ -116,25 +179,38 @@ export class SupabaseStore {
       },
     });
     if (authErr) {
-      if (
-        authErr.code === 'user_already_exists' ||
-        authErr.message.toLowerCase().includes('already registered') ||
-        authErr.message.toLowerCase().includes('already exists')
-      ) {
-        throw new Error('EMAIL_EXISTS');
+      const detail = extractSupabaseAuthErrorDetail(authErr);
+      throw new SupabaseAuthFlowError(detail.appCode, {
+        supabaseCode: detail.supabaseCode,
+        httpStatus: detail.httpStatus,
+      });
+    }
+
+    // 5. Supabase returns obfuscated user with empty identities when email already exists
+    if (!authData.user || (Array.isArray(authData.user.identities) && authData.user.identities.length === 0)) {
+      throw new SupabaseAuthFlowError('EMAIL_EXISTS', {
+        supabaseCode: 'user_already_exists',
+        httpStatus: 409,
+      });
+    }
+
+    const userId = authData.user.id;
+    if (!userId) throw new Error('AUTH_PROVIDER_ERROR');
+
+    // 6. Verify handle_new_user() trigger actually created the profiles row
+    const profileReady = await this.verifyProfileCreated(userId);
+    if (!profileReady) {
+      const { error: cleanupErr } = await this.sb.auth.admin.deleteUser(userId);
+      if (cleanupErr) {
+        console.error('[SupabaseStore] Could not clean up user after missing profile trigger:', cleanupErr.message);
       }
-      throw new Error(classifySupabaseAuthError(authErr));
+      throw new SupabaseAuthFlowError('PROFILE_TRIGGER_FAILED', {
+        supabaseCode: 'profile_missing_after_signup',
+        httpStatus: 500,
+      });
     }
 
-    // Supabase may return an obfuscated user with an empty identities array
-    // when email-enumeration protection is enabled and the address already exists.
-    if (authData.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
-      throw new Error('EMAIL_EXISTS');
-    }
-
-    const userId = authData.user?.id;
-    if (!userId) throw new Error('SIGNUP_FAILED');
-
+    // 7. Insert pending RFID card; rollback auth user on failure
     const uidMasked = maskUid(uidNorm);
     const { error: cardErr } = await this.sb.from('rfid_cards').insert({
       user_id: userId,
@@ -144,7 +220,6 @@ export class SupabaseStore {
     });
 
     if (cardErr) {
-      // Do not leave an Auth user behind when the separate RFID insert fails.
       const { error: cleanupError } = await this.sb.auth.admin.deleteUser(userId);
       if (cleanupError) {
         console.error('[SupabaseStore] Could not clean up incomplete student registration:', cleanupError.message);
@@ -168,9 +243,8 @@ export class SupabaseStore {
   }
 
   async loginStudent(email: string, password: string) {
-    // Use a request-scoped client so one student's sign-in session is never
-    // retained on a shared server-side Supabase client.
-    const authClient = createSupabaseAuthClient();
+    // Request-scoped ANON Auth client: never shared between concurrent student logins
+    const authClient = this.createAuthClient();
     if (!authClient) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
 
     const { data, error } = await authClient.auth.signInWithPassword({
@@ -178,7 +252,13 @@ export class SupabaseStore {
       password,
     });
 
-    if (error) throw new Error(classifySupabaseAuthError(error));
+    if (error) {
+      const detail = extractSupabaseAuthErrorDetail(error);
+      throw new SupabaseAuthFlowError(detail.appCode, {
+        supabaseCode: detail.supabaseCode,
+        httpStatus: detail.httpStatus,
+      });
+    }
     if (!data.user) throw new Error('INVALID_CREDENTIALS');
     if (!data.session) throw new Error('EMAIL_NOT_CONFIRMED');
 

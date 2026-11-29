@@ -57,6 +57,7 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [resendingConfirmation, setResendingConfirmation] = useState(false);
   const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -92,10 +93,17 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
     setErrorMsg(null);
     setInfoMsg(null);
     setAuthErrorCode(null);
+    setPendingConfirmationEmail(null);
+    setLoginPassword('');
+    setRegPassword('');
+    setRegPasswordConfirm('');
+    setAdminPassword('');
+    setAdminPasswordConfirm('');
   };
 
   const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || resendingConfirmation) return;
     setErrorMsg(null);
     setInfoMsg(null);
     setAuthErrorCode(null);
@@ -105,15 +113,20 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
     }
     setSubmitting(true);
     try {
+      const normalizedEmail = loginEmail.trim().toLowerCase();
       const res = await api.post<{ access_token: string }>('/api/auth/student-login', {
-        email: loginEmail.trim(),
+        email: normalizedEmail,
         password: loginPassword,
       });
+      setLoginPassword('');
       onStudentAuth(res.access_token);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
         setAuthErrorCode(err.code);
+        if (err.code === 'EMAIL_NOT_CONFIRMED') {
+          setPendingConfirmationEmail(loginEmail.trim().toLowerCase());
+        }
       } else {
         setErrorMsg('Oturum açılamadı.');
       }
@@ -122,8 +135,9 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
     }
   };
 
-  const handleResendConfirmation = async () => {
-    if (!loginEmail.trim()) {
+  const handleResendConfirmation = async (targetEmail?: string) => {
+    const emailToUse = (targetEmail || pendingConfirmationEmail || loginEmail || regEmail).trim().toLowerCase();
+    if (!emailToUse) {
       setErrorMsg('Önce kayıt olduğunuz e-posta adresini girin.');
       return;
     }
@@ -131,7 +145,7 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
     setErrorMsg(null);
     try {
       const res = await api.post<{ message: string }>('/api/auth/student-resend-confirmation', {
-        email: loginEmail.trim(),
+        email: emailToUse,
       });
       setInfoMsg(res.message);
       setAuthErrorCode(null);
@@ -145,9 +159,11 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
 
   const handleStudentRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || resendingConfirmation) return;
     setErrorMsg(null);
     setInfoMsg(null);
     setAuthErrorCode(null);
+    setPendingConfirmationEmail(null);
 
     if (fullName.trim().length < 3) {
       setErrorMsg('Ad soyad en az 3 karakter olmalıdır.');
@@ -176,19 +192,25 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
 
     setSubmitting(true);
     try {
+      const normalizedEmail = regEmail.trim().toLowerCase();
       const res = await api.post<{
         access_token: string | null;
         email_confirmation_required: boolean;
       }>('/api/auth/student-register', {
         fullName: fullName.trim(),
-        email: regEmail.trim(),
+        email: normalizedEmail,
         password: regPassword,
         classId,
         uidRaw: uidRaw.trim(),
       });
 
+      setRegPassword('');
+      setRegPasswordConfirm('');
+      setLoginPassword('');
+
       if (res.email_confirmation_required || !res.access_token) {
-        setLoginEmail(regEmail.trim().toLowerCase());
+        setLoginEmail(normalizedEmail);
+        setPendingConfirmationEmail(normalizedEmail);
         setInfoMsg(
           'Kaydınız oluşturuldu. E-posta doğrulama bağlantısını onayladıktan sonra giriş yapabilirsiniz; RFID kartınız da yönetici onayı bekliyor.'
         );
@@ -200,6 +222,9 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
         setAuthErrorCode(err.code);
+        if (err.code === 'EMAIL_EXISTS_UNCONFIRMED') {
+          setPendingConfirmationEmail(regEmail.trim().toLowerCase());
+        }
       } else {
         setErrorMsg('Kayıt işlemi başarısız.');
       }
@@ -282,21 +307,21 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
     <div className="min-h-screen bg-[#F5F8F5] text-[#19372A] flex flex-col">
       {/* Üst Marka Çubuğu */}
       <header className="w-full border-b border-[#DCE7DE] bg-white">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#123E2C] text-white flex items-center justify-center shrink-0">
-              <Recycle className="w-5 h-5" />
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 min-h-16 py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#123E2C] text-white flex items-center justify-center shrink-0">
+              <Recycle className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <span className="font-display font-bold text-lg tracking-tight text-[#123E2C] whitespace-nowrap">
+            <span className="font-display font-bold text-sm sm:text-lg tracking-tight text-[#123E2C] whitespace-nowrap">
               YEŞİL PUAN V2
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => switchMode('student_login')}
-              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 mode !== 'admin_login'
                   ? 'bg-[#178653] text-white'
                   : 'bg-[#E8F5EC] text-[#123E2C] hover:bg-[#DCE7DE]'
@@ -307,7 +332,7 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
             <button
               type="button"
               onClick={() => switchMode('admin_login')}
-              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 mode === 'admin_login'
                   ? 'bg-[#123E2C] text-white'
                   : 'bg-white border border-[#DCE7DE] text-[#19372A] hover:bg-[#F5F8F5]'
@@ -385,6 +410,18 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
             </div>
           )}
 
+          {(publicConfig?.storageMode === 'unconfigured' || publicConfig?.productionConfigError) && (
+            <div
+              role="alert"
+              className="mb-5 p-3.5 rounded-xl bg-[#D95757]/10 border border-[#D95757]/30 flex items-start gap-2.5 text-sm text-[#19372A]"
+            >
+              <AlertCircle className="w-4 h-4 text-[#D95757] shrink-0 mt-0.5" />
+              <span>
+                Sunucuda Supabase veritabanı ve kimlik doğrulama yapılandırması eksik. Üretim ortamında kayıt ve giriş işlemleri geçici olarak durduruldu.
+              </span>
+            </div>
+          )}
+
           {errorMsg && (
             <div
               role="alert"
@@ -393,10 +430,10 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
               <AlertCircle className="w-4 h-4 text-[#D95757] shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <span>{errorMsg}</span>
-                {mode === 'student_login' && authErrorCode === 'EMAIL_NOT_CONFIRMED' && (
+                {(authErrorCode === 'EMAIL_NOT_CONFIRMED' || authErrorCode === 'EMAIL_EXISTS_UNCONFIRMED') && (
                   <button
                     type="button"
-                    onClick={handleResendConfirmation}
+                    onClick={() => handleResendConfirmation()}
                     disabled={resendingConfirmation || submitting}
                     className="block mt-2 text-sm font-semibold text-[#178653] underline underline-offset-2 disabled:opacity-60"
                   >
@@ -410,7 +447,19 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
           {infoMsg && (
             <div className="mb-5 p-3.5 rounded-xl bg-[#E8F5EC] border border-[#29B56F]/40 flex items-start gap-2.5 text-sm text-[#19372A]">
               <CheckCircle2 className="w-4 h-4 text-[#178653] shrink-0 mt-0.5" />
-              <span>{infoMsg}</span>
+              <div className="min-w-0">
+                <span>{infoMsg}</span>
+                {mode === 'student_login' && pendingConfirmationEmail && (
+                  <button
+                    type="button"
+                    onClick={() => handleResendConfirmation(pendingConfirmationEmail)}
+                    disabled={resendingConfirmation || submitting}
+                    className="block mt-2 text-xs font-semibold text-[#123E2C] underline underline-offset-2 disabled:opacity-60"
+                  >
+                    {resendingConfirmation ? 'Gönderiliyor...' : 'Doğrulama e-postasını yeniden gönder'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -474,7 +523,7 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || resendingConfirmation}
                 className="w-full py-3 px-5 rounded-xl bg-[#178653] hover:bg-[#123E2C] text-white font-semibold text-sm transition-colors disabled:opacity-60"
               >
                 {submitting ? 'Giriş Yapılıyor...' : 'Öğrenci Panelini Aç'}
@@ -610,7 +659,7 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || resendingConfirmation}
                 className="w-full py-3 px-5 rounded-xl bg-[#178653] hover:bg-[#123E2C] text-white font-semibold text-sm transition-colors disabled:opacity-60"
               >
                 {submitting ? 'Kaydediliyor...' : 'Öğrenci Kaydını Tamamla'}
@@ -741,7 +790,9 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
               <Leaf className="w-3.5 h-3.5 text-[#178653]" />
               {publicConfig?.storageMode === 'supabase'
                 ? 'Supabase PostgreSQL & Auth aktif'
-                : 'Yerel SQLite önizleme veritabanı'}
+                : publicConfig?.storageMode === 'unconfigured'
+                  ? 'Supabase yapılandırması eksik (Üretim)'
+                  : 'Yerel SQLite önizleme veritabanı'}
             </span>
             <span>Europe/Istanbul saati</span>
           </div>

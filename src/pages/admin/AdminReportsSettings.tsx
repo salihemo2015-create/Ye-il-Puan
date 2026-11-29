@@ -1,17 +1,54 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, Save, ShieldCheck } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/UiStates';
 import { api, ApiError } from '../../lib/api';
 import { formatIstanbulDateTime } from '../../lib/formatters';
-import type { AuditLogItem, DeviceConfig } from '../../types';
+import type { AuditLogItem, AuthDiagnosticsReport, DeviceConfig } from '../../types';
+
+const STATUS_BADGE: Record<'green' | 'yellow' | 'red', string> = {
+  green: 'bg-[#E8F5EC] text-[#123E2C] border-[#29B56F]/40',
+  yellow: 'bg-[#E9A23B]/15 text-[#7A4D0B] border-[#E9A23B]/40',
+  red: 'bg-[#D95757]/12 text-[#8F2424] border-[#D95757]/35',
+};
+
+const OPERATION_LABELS: Record<string, string> = {
+  register: 'Kayıt',
+  login: 'Giriş',
+  resend_confirmation: 'Doğrulama Yeniden Gönderimi',
+  reset_password: 'Şifre Sıfırlama',
+};
 
 export const AdminReportsSettings: React.FC = () => {
   const [config, setConfig] = useState<DeviceConfig | null>(null);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
+  const [diagnostics, setDiagnostics] = useState<AuthDiagnosticsReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const loadDiagnostics = async () => {
+    setDiagLoading(true);
+    try {
+      const diag = await api.get<AuthDiagnosticsReport>('/api/admin/diagnostics/auth');
+      setDiagnostics(diag);
+    } catch {
+      // keep existing diagnostics if refresh fails transiently
+    } finally {
+      setDiagLoading(false);
+    }
+  };
 
   const load = () => {
     setLoading(true);
@@ -19,10 +56,12 @@ export const AdminReportsSettings: React.FC = () => {
     Promise.all([
       api.get<{ config: DeviceConfig }>('/api/admin/device-config'),
       api.get<{ logs: AuditLogItem[] }>('/api/admin/audit-logs'),
+      api.get<AuthDiagnosticsReport>('/api/admin/diagnostics/auth').catch(() => null),
     ])
-      .then(([cfg, lg]) => {
+      .then(([cfg, lg, diag]) => {
         setConfig(cfg.config);
         setLogs(lg.logs);
+        if (diag) setDiagnostics(diag);
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : 'Rapor ve ayarlar yüklenemedi.'))
       .finally(() => setLoading(false));
@@ -63,10 +102,10 @@ export const AdminReportsSettings: React.FC = () => {
     <div className="space-y-6 animate-page-enter">
       <div>
         <h1 className="font-display text-2xl font-bold text-[#19372A]">
-          Raporlar, Puan Kuralları ve Denetim Günlüğü
+          Raporlar, Puan Kuralları ve Sistem Tanılaması
         </h1>
         <p className="text-sm text-[#718277] mt-0.5">
-          Malzeme başına tahmini birim ağırlık, puan değerleri, Gemini % güven eşiği ve CSV/JSON dışa aktarım.
+          Supabase Auth ve veritabanı sağlık durumu, malzeme kuralları, denetim günlüğü ve CSV/JSON dışa aktarım.
         </p>
       </div>
 
@@ -75,6 +114,116 @@ export const AdminReportsSettings: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-[#E8F5EC] border border-[#29B56F]/40 text-sm text-[#19372A]">
           {infoMsg}
         </div>
+      )}
+
+      {/* Kimlik Doğrulama & Supabase Tanılama Paneli */}
+      {diagnostics && (
+        <section className="bg-white border border-[#DCE7DE] rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#19372A] flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[#178653]" />
+                Kimlik Doğrulama ve Supabase Tanılaması
+              </h2>
+              <p className="text-xs text-[#718277] mt-0.5">
+                Son kontrol: {formatIstanbulDateTime(diagnostics.checkedAt)} · Mod:{' '}
+                <span className="font-mono-tabular font-semibold text-[#19372A]">
+                  {diagnostics.storageMode}
+                </span>
+                {diagnostics.appOriginConfigured ? ' · APP_ORIGIN tanımlı' : ' · APP_ORIGIN tanımlı değil'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={loadDiagnostics}
+              disabled={diagLoading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E8F5EC] hover:bg-[#DCE7DE] text-[#123E2C] text-xs font-semibold disabled:opacity-60 self-start sm:self-auto"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`} />
+              {diagLoading ? 'Kontrol Ediliyor...' : 'Tanılamayı Yenile'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {diagnostics.checks.map((chk) => (
+              <div
+                key={chk.key}
+                className="p-3.5 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE] flex flex-col justify-between gap-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#19372A]">{chk.label}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold shrink-0 ${
+                      STATUS_BADGE[chk.status]
+                    }`}
+                  >
+                    {chk.status === 'green' && <CheckCircle2 className="w-3 h-3" />}
+                    {chk.status === 'yellow' && <AlertTriangle className="w-3 h-3" />}
+                    {chk.status === 'red' && <XCircle className="w-3 h-3" />}
+                    {chk.summary}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#718277] leading-relaxed">{chk.detail}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="pt-2 border-t border-[#DCE7DE]">
+            <h3 className="text-xs font-bold text-[#19372A] mb-2">
+              Son Kimlik Doğrulama Deneme Kayıtları (Maskeli · Gizli Veri İçermez)
+            </h3>
+            {diagnostics.recentLogs.length === 0 ? (
+              <p className="text-xs text-[#718277]">
+                Bu sunucu oturumunda henüz kaydedilmiş kimlik doğrulama denemesi yok.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#DCE7DE] text-[#718277]">
+                      <th className="py-2 pr-3 font-medium">İstek ID</th>
+                      <th className="py-2 pr-3 font-medium">Tarih</th>
+                      <th className="py-2 pr-3 font-medium">İşlem</th>
+                      <th className="py-2 pr-3 font-medium">HTTP</th>
+                      <th className="py-2 pr-3 font-medium">Supabase Kodu</th>
+                      <th className="py-2 pr-3 font-medium">Kategori</th>
+                      <th className="py-2 font-medium">Sonuç</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#DCE7DE]/60">
+                    {diagnostics.recentLogs.slice(0, 20).map((entry) => (
+                      <tr key={entry.requestId}>
+                        <td className="py-2 pr-3 font-mono-tabular text-[#718277]">{entry.requestId}</td>
+                        <td className="py-2 pr-3 text-[#718277] tabular-nums whitespace-nowrap">
+                          {formatIstanbulDateTime(entry.timestamp)}
+                        </td>
+                        <td className="py-2 pr-3 font-medium text-[#19372A]">
+                          {OPERATION_LABELS[entry.operation] || entry.operation}
+                        </td>
+                        <td className="py-2 pr-3 font-mono-tabular text-[#19372A]">{entry.httpStatus}</td>
+                        <td className="py-2 pr-3 font-mono-tabular text-[#718277]">
+                          {entry.supabaseErrorCode || '—'}
+                        </td>
+                        <td className="py-2 pr-3 font-mono-tabular text-[#718277]">
+                          {entry.errorCategory || '—'}
+                        </td>
+                        <td className="py-2">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                              entry.success ? STATUS_BADGE.green : STATUS_BADGE.red
+                            }`}
+                          >
+                            {entry.success ? 'Başarılı' : 'Başarısız'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       {/* Puan & Ağırlık Kuralları */}

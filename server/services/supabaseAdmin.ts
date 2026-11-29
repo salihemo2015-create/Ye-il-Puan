@@ -1,11 +1,17 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { env, isSupabaseConfigured } from '../config/env';
+import { env, getSupabaseConfigStatus } from '../config/env';
 
 let adminClient: SupabaseClient | null = null;
-let anonClient: SupabaseClient | null = null;
 
+/**
+ * Server-side privileged client using SUPABASE_SERVICE_ROLE_KEY strictly
+ * for database queries, RPC calls, and admin verification/cleanup.
+ */
 export function getSupabaseAdmin(): SupabaseClient | null {
-  if (!isSupabaseConfigured()) return null;
+  const status = getSupabaseConfigStatus();
+  if (!status.urlConfigured || !status.urlValid || !status.serviceRoleKeyConfigured) return null;
+  if (status.serviceRoleKeyRole === 'anon') return null;
+
   if (!adminClient) {
     adminClient = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
       auth: {
@@ -17,33 +23,18 @@ export function getSupabaseAdmin(): SupabaseClient | null {
   return adminClient;
 }
 
-export function getSupabaseAnon(): SupabaseClient | null {
-  if (!env.supabaseUrl || !env.supabaseAnonKey) return null;
-  if (!anonClient) {
-    anonClient = createClient(env.supabaseUrl, env.supabaseAnonKey, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
-  }
-  return anonClient;
-}
-
-
 /**
- * Creates a short-lived Auth client for one server-side request.
- *
- * Prefer the public anon/publishable key. If it is not configured, the
- * server-only service-role key can be used as the Auth API key. This client
- * is never exposed to the browser and is not shared between student sessions.
+ * Creates a short-lived Auth client for a single user request using ONLY
+ * SUPABASE_ANON_KEY (or sb_publishable_). Never falls back to service-role key,
+ * never shared across concurrent students, and never persists sessions in memory.
  */
 export function createSupabaseAuthClient(): SupabaseClient | null {
-  if (!env.supabaseUrl) return null;
-  const authApiKey = env.supabaseAnonKey || env.supabaseServiceRoleKey;
-  if (!authApiKey) return null;
+  const status = getSupabaseConfigStatus();
+  if (!status.urlConfigured || !status.urlValid || !status.anonKeyConfigured) return null;
+  if (status.anonKeyRole === 'service_role') return null;
+  if (env.supabaseServiceRoleKey && !status.keysDistinct) return null;
 
-  return createClient(env.supabaseUrl, authApiKey, {
+  return createClient(env.supabaseUrl, env.supabaseAnonKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
@@ -51,3 +42,8 @@ export function createSupabaseAuthClient(): SupabaseClient | null {
     },
   });
 }
+
+export function resetSupabaseAdminForTest(): void {
+  adminClient = null;
+}
+

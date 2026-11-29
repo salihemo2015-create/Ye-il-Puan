@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAdmin, type AuthedRequest } from '../middleware/auth';
+import { runAuthSystemDiagnostics } from '../services/authDiagnostics';
 import { getStore } from '../services/db';
 import { classifyWasteImage } from '../services/geminiService';
 import { shouldAuthorizeClassification } from '../services/recyclingLogic';
@@ -8,6 +9,18 @@ import { shouldAuthorizeClassification } from '../services/recyclingLogic';
 export const adminRouter = Router();
 
 adminRouter.use(requireAdmin);
+
+adminRouter.get('/diagnostics/auth', async (_req, res) => {
+  try {
+    const report = await runAuthSystemDiagnostics();
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({
+      error: 'DIAGNOSTICS_ERROR',
+      message: err instanceof Error ? err.message : 'Kimlik doğrulama tanılaması çalıştırılamadı.',
+    });
+  }
+});
 
 adminRouter.get('/overview', async (_req, res) => {
   try {
@@ -495,7 +508,11 @@ adminRouter.get('/export', async (req, res) => {
       'Güven (%)',
       'Servo GPIO',
     ];
-    const escapeCsv = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const escapeCsv = (v: unknown) => {
+      const str = String(v ?? '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = events.map((ev) => {
       const trDate = new Intl.DateTimeFormat('tr-TR', {
         timeZone: 'Europe/Istanbul',

@@ -4,9 +4,8 @@ export type WeightMethod = 'estimated_per_item' | 'load_cell_measured';
 export type RankingMode = 'total_points' | 'avg_per_student';
 
 export interface PublicConfig {
-  storageMode: 'supabase' | 'sqlite_preview';
-  supabaseUrl: string | null;
-  supabaseAnonKey: string | null;
+  storageMode: 'supabase' | 'sqlite_preview' | 'unconfigured';
+  productionConfigError?: boolean;
   adminEnvConfigured: boolean;
   adminNeedsBootstrap: boolean;
 }
@@ -209,3 +208,34 @@ export interface AuditLogItem {
   details: Record<string, unknown>;
   created_at: string;
 }
+
+export interface DiagnosticCheckItem {
+  key: string;
+  label: string;
+  status: 'green' | 'yellow' | 'red';
+  summary: string;
+  detail: string;
+}
+
+export interface AuthAttemptLogItem {
+  requestId: string;
+  timestamp: string;
+  operation: 'register' | 'login' | 'resend_confirmation' | 'reset_password';
+  storageMode: 'supabase' | 'sqlite_preview' | 'unconfigured';
+  httpStatus: number;
+  supabaseErrorCode: string | null;
+  errorCategory: string | null;
+  success: boolean;
+}
+
+export interface AuthDiagnosticsReport {
+  checkedAt: string;
+  overallStatus: 'green' | 'yellow' | 'red';
+  storageMode: 'supabase' | 'sqlite_preview' | 'unconfigured';
+  isProd: boolean;
+  appOriginConfigured: boolean;
+  adminSessionSecretConfigured: boolean;
+  checks: DiagnosticCheckItem[];
+  recentLogs: AuthAttemptLogItem[];
+}
+

@@ -167,4 +167,31 @@ test('Auth, RBAC, CSRF and full RFID-to-scan workflow enforce security boundarie
     }),
   });
   assert.equal(rejectLowConf.status, 400);
+
+  // 10. Public config does NOT expose supabaseUrl or supabaseAnonKey
+  const pubCfgRes = await fetch(`${baseUrl}/api/public/config`);
+  assert.equal(pubCfgRes.status, 200);
+  const pubCfgJson = (await pubCfgRes.json()) as Record<string, unknown>;
+  assert.equal('supabaseUrl' in pubCfgJson, false);
+  assert.equal('supabaseAnonKey' in pubCfgJson, false);
+
+  // 11. Auth diagnostics endpoint requires admin session and strips secrets
+  const unauthDiag = await fetch(`${baseUrl}/api/admin/diagnostics/auth`);
+  assert.equal(unauthDiag.status, 401);
+
+  const diagRes = await fetch(`${baseUrl}/api/admin/diagnostics/auth`, {
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(diagRes.status, 200);
+  const diagText = await diagRes.text();
+  const diagJson = JSON.parse(diagText) as {
+    storageMode: string;
+    checks: Array<{ key: string; status: string }>;
+    recentLogs: Array<{ requestId: string; operation: string; success: boolean }>;
+  };
+  assert.ok(diagJson.checks.length >= 3);
+  assert.ok(diagJson.recentLogs.some((l) => l.operation === 'register' && l.success === true));
+  assert.equal(diagText.includes('Password123!'), false);
+  assert.equal(diagText.includes('DE11AA22'), false);
 });
+
