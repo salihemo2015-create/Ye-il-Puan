@@ -29,3 +29,25 @@ export function getSupabaseAnon(): SupabaseClient | null {
   }
   return anonClient;
 }
+
+
+/**
+ * Creates a short-lived Auth client for one server-side request.
+ *
+ * Prefer the public anon/publishable key. If it is not configured, the
+ * server-only service-role key can be used as the Auth API key. This client
+ * is never exposed to the browser and is not shared between student sessions.
+ */
+export function createSupabaseAuthClient(): SupabaseClient | null {
+  if (!env.supabaseUrl) return null;
+  const authApiKey = env.supabaseAnonKey || env.supabaseServiceRoleKey;
+  if (!authApiKey) return null;
+
+  return createClient(env.supabaseUrl, authApiKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
