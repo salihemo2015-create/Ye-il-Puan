@@ -160,6 +160,26 @@ authRouter.post('/auth/student-register', authRateLimit, async (req, res) => {
       respond(409, 'EMAIL_EXISTS', 'Bu e-posta adresi ile zaten bir hesap bulunuyor.');
       return;
     }
+    if (msg === 'INVALID_CREDENTIALS') {
+      respond(401, 'INVALID_CREDENTIALS', 'Bu e-posta ile kayıtlı bir hesap var ancak şifre doğru değil.');
+      return;
+    }
+    if (msg === 'EMAIL_NOT_CONFIRMED') {
+      respond(403, 'EMAIL_NOT_CONFIRMED', 'Bu hesabın e-posta onayı henüz tamamlanmamış. Giriş ekranından yeni doğrulama bağlantısı isteyin.');
+      return;
+    }
+    if (msg === 'ACCOUNT_DISABLED') {
+      respond(403, 'ACCOUNT_DISABLED', 'Bu öğrenci hesabı yönetici tarafından pasife alınmış.');
+      return;
+    }
+    if (msg === 'ROLE_FORBIDDEN') {
+      respond(403, 'ROLE_FORBIDDEN', 'Bu e-posta bir öğrenci hesabına ait değil.');
+      return;
+    }
+    if (msg === 'PROFILE_NOT_FOUND') {
+      respond(409, 'PROFILE_NOT_FOUND', 'Hesap bulundu ancak öğrenci profili eksik. Yöneticiye bildirin.');
+      return;
+    }
     if (msg === 'CLASS_NOT_FOUND') {
       respond(400, 'CLASS_NOT_FOUND', 'Seçilen sınıf aktif değil veya bulunamadı.');
       return;
