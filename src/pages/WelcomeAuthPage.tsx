@@ -580,7 +580,11 @@ export const WelcomeAuthPage: React.FC<WelcomeAuthPageProps> = ({
                     className="w-full px-3 py-2.5 rounded-xl border border-[#DCE7DE] bg-[#F5F8F5] text-sm focus:outline-none focus:ring-2 focus:ring-[#178653] focus:bg-white"
                   >
                     {classes.length === 0 ? (
-                      <option value="">Sınıflar yükleniyor...</option>
+                      <option value="">
+                        {classesLoading
+                          ? 'Sınıflar yükleniyor...'
+                          : 'Aktif sınıf bulunamadı (yönetici panelinden sınıf ekleyin)'}
+                      </option>
                     ) : (
                       classes.map((c) => (
                         <option key={c.id} value={c.id}>

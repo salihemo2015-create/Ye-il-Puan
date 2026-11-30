@@ -145,14 +145,12 @@ export async function requireStudent(req: AuthedRequest, res: Response, next: Ne
   try {
     const store = getStore();
     let profile: ProfileRecord | null = null;
-    if (isSupabaseConfigured() && store instanceof SupabaseStore) {
+    const payload = verifyToken(token);
+    if (payload && payload.role === 'student') {
+      const p = await store.getProfileById(payload.sub);
+      if (p && p.is_active && p.role === 'student') profile = p;
+    } else if (isSupabaseConfigured() && store instanceof SupabaseStore) {
       profile = await store.verifyAccessToken(token);
-    } else {
-      const payload = verifyToken(token);
-      if (payload && payload.role === 'student') {
-        const p = await store.getProfileById(payload.sub);
-        if (p && p.is_active && p.role === 'student') profile = p;
-      }
     }
 
     if (!profile) {

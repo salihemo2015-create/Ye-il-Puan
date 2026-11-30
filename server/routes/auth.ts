@@ -102,7 +102,7 @@ authRouter.post('/auth/student-register', authRateLimit, async (req, res) => {
     const store = getStore();
     const created = await store.registerStudent(parsed.data);
     let accessToken: string | null = (created as { access_token?: string | null }).access_token || null;
-    if (!accessToken && getStorageMode() === 'sqlite_preview') {
+    if (!accessToken) {
       accessToken = createStudentSessionToken(created.id, created.email);
     }
 
@@ -258,18 +258,15 @@ authRouter.post('/auth/student-login', authRateLimit, async (req, res) => {
       errorCategory: null,
       success: true,
     });
-    if ('access_token' in result) {
-      res.json({
-        access_token: result.access_token,
-        profile: result.profile,
-      });
-    } else {
-      const token = createStudentSessionToken(result.id, result.email);
-      res.json({
-        access_token: token,
-        profile: result,
-      });
-    }
+    const profile = 'profile' in result ? result.profile : result;
+    const token =
+      'access_token' in result && result.access_token
+        ? result.access_token
+        : createStudentSessionToken(profile.id, profile.email);
+    res.json({
+      access_token: token,
+      profile,
+    });
   } catch (err) {
     const code = err instanceof Error ? err.message : 'AUTH_PROVIDER_ERROR';
     const sbCode = getSafeSupabaseCode(err);

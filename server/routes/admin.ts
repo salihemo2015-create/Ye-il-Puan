@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAdmin, type AuthedRequest } from '../middleware/auth';
-import { runAuthSystemDiagnostics } from '../services/authDiagnostics';
+import { clearAuthAttemptLogs, runAuthSystemDiagnostics } from '../services/authDiagnostics';
 import { getStore } from '../services/db';
 import { classifyWasteImage } from '../services/geminiService';
 import { shouldAuthorizeClassification } from '../services/recyclingLogic';
@@ -18,6 +18,38 @@ adminRouter.get('/diagnostics/auth', async (_req, res) => {
     res.status(500).json({
       error: 'DIAGNOSTICS_ERROR',
       message: err instanceof Error ? err.message : 'Kimlik doğrulama tanılaması çalıştırılamadı.',
+    });
+  }
+});
+
+adminRouter.post('/database/reset', async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    confirmText: z.string().trim(),
+    deleteCatalogAndClasses: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success || parsed.data.confirmText !== 'SIFIRLA') {
+    res.status(400).json({
+      error: 'CONFIRMATION_REQUIRED',
+      message: 'Veritabanını sıfırlamak için onay alanına SIFIRLA yazmalısınız.',
+    });
+    return;
+  }
+
+  try {
+    const summary = await getStore().resetDatabase(req.adminEmail!, {
+      deleteCatalogAndClasses: Boolean(parsed.data.deleteCatalogAndClasses),
+    });
+    clearAuthAttemptLogs();
+    res.json({
+      ok: true,
+      summary,
+      message: 'Veritabanındaki seçili kayıtlar kalıcı olarak silindi.',
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: 'RESET_FAILED',
+      message: err instanceof Error ? err.message : 'Veritabanı sıfırlanamadı.',
     });
   }
 });

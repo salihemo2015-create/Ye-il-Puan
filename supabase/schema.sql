@@ -14,11 +14,12 @@ create table if not exists public.classes (
   created_at timestamptz not null default now()
 );
 
--- 2. Profiller (Supabase Auth users ile 1:1)
+-- 2. Profiller (Supabase Auth users ile 1:1 + sunucu tarafı scrypt doğrulama desteği)
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   full_name text not null,
   email text not null,
+  password_hash text,
   class_id uuid references public.classes(id) on delete set null,
   role text not null default 'student' check (role in ('student', 'admin')),
   is_active boolean not null default true,

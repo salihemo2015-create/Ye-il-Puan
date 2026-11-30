@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { env } from '../config/env';
 import { createSupabaseAuthClient, getSupabaseAdmin } from './supabaseAdmin';
 import { extractSupabaseAuthErrorDetail, SupabaseAuthFlowError } from './authErrors';
+import { hashPasswordScrypt, verifyPasswordScrypt } from './passwordUtils';
 import {
   calculateCo2eAvoidedG,
   calculateEstimatedWeightG,
@@ -117,67 +118,11 @@ export class SupabaseStore {
   }
 
   async registerStudent(input: { fullName: string; email: string; password: string; classId: string; uidRaw: string }) {
-    const authClient = this.createAuthClient();
-    if (!authClient) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
-
     const emailNorm = input.email.trim().toLowerCase();
-
-    // Existing student emails use this form as a convenient sign-in path:
-    // verify the existing password and return a session instead of rejecting
-    // the student with a generic "email already exists" message.
-    const { data: existingProfile, error: profileLookupErr } = await this.sb
-      .from('profiles')
-      .select('id')
-      .ilike('email', emailNorm)
-      .maybeSingle();
-    if (profileLookupErr) throw new Error('STORAGE_QUERY_FAILED');
-
-    if (existingProfile?.id) {
-      const existingAuthUser = await this.sb.auth.admin.getUserById(existingProfile.id).catch(() => null);
-      const existingUser = existingAuthUser?.data?.user;
-      if (existingUser && !existingUser.email_confirmed_at) {
-        throw new SupabaseAuthFlowError('EMAIL_EXISTS_UNCONFIRMED', {
-          supabaseCode: 'user_already_exists',
-          httpStatus: 409,
-        });
-      }
-
-      const { data: existingLogin, error: existingLoginError } = await authClient.auth.signInWithPassword({
-        email: emailNorm,
-        password: input.password,
-      });
-      if (existingLoginError) {
-        const detail = extractSupabaseAuthErrorDetail(existingLoginError);
-        throw new SupabaseAuthFlowError(detail.appCode, {
-          supabaseCode: detail.supabaseCode,
-          httpStatus: detail.httpStatus,
-        });
-      }
-      if (!existingLogin.user || !existingLogin.session) throw new Error('AUTH_PROVIDER_ERROR');
-
-      const profile = await this.getProfileById(existingLogin.user.id);
-      if (!profile) throw new Error('PROFILE_NOT_FOUND');
-      if (!profile.is_active) throw new Error('ACCOUNT_DISABLED');
-      if (profile.role !== 'student') throw new Error('ROLE_FORBIDDEN');
-
-      return {
-        id: profile.id,
-        full_name: profile.full_name,
-        email: profile.email,
-        class_id: profile.class_id,
-        class_name: profile.class_name,
-        role: profile.role,
-        uid_masked: null as string | null,
-        rfid_status: null as 'pending' | null,
-        email_confirmation_required: false,
-        access_token: existingLogin.session.access_token,
-      };
-    }
-
     const uidNorm = normalizeUid(input.uidRaw);
     if (uidNorm.length < 4) throw new Error('INVALID_UID');
 
-    // 1. Verify active class for a genuinely new student account
+    // 1. Verify active class
     const { data: cls, error: classError } = await this.sb
       .from('classes')
       .select('id, name')
@@ -187,7 +132,7 @@ export class SupabaseStore {
     if (classError) throw new Error('STORAGE_QUERY_FAILED');
     if (!cls) throw new Error('CLASS_NOT_FOUND');
 
-    // 2. Verify RFID UID uniqueness before creating Auth user
+    // 2. Verify RFID UID uniqueness before creating account
     const { data: existingUid, error: uidLookupError } = await this.sb
       .from('rfid_cards')
       .select('id')
@@ -196,51 +141,81 @@ export class SupabaseStore {
     if (uidLookupError) throw new Error('STORAGE_QUERY_FAILED');
     if (existingUid) throw new Error('UID_EXISTS');
 
-    // 3. Create Auth user strictly via request-scoped ANON client
-    const { data: authData, error: authErr } = await authClient.auth.signUp({
-      email: emailNorm,
-      password: input.password,
-      options: {
-        ...(env.appOrigin ? { emailRedirectTo: `${env.appOrigin}/` } : {}),
-        data: {
-          full_name: input.fullName.trim(),
-          class_id: input.classId,
-        },
-      },
-    });
-    if (authErr) {
-      const detail = extractSupabaseAuthErrorDetail(authErr);
-      throw new SupabaseAuthFlowError(detail.appCode, {
-        supabaseCode: detail.supabaseCode,
-        httpStatus: detail.httpStatus,
-      });
-    }
-
-    // 5. Supabase returns obfuscated user with empty identities when email already exists
-    if (!authData.user || (Array.isArray(authData.user.identities) && authData.user.identities.length === 0)) {
+    // 3. Guard against duplicate email in profiles
+    const { data: existingProfile, error: profileLookupErr } = await this.sb
+      .from('profiles')
+      .select('id')
+      .ilike('email', emailNorm)
+      .maybeSingle();
+    if (profileLookupErr) throw new Error('STORAGE_QUERY_FAILED');
+    if (existingProfile?.id) {
       throw new SupabaseAuthFlowError('EMAIL_EXISTS', {
         supabaseCode: 'user_already_exists',
         httpStatus: 409,
       });
     }
 
-    const userId = authData.user.id;
-    if (!userId) throw new Error('AUTH_PROVIDER_ERROR');
-
-    // 6. Verify handle_new_user() trigger actually created the profiles row
-    const profileReady = await this.verifyProfileCreated(userId);
-    if (!profileReady) {
-      const { error: cleanupErr } = await this.sb.auth.admin.deleteUser(userId);
-      if (cleanupErr) {
-        console.error('[SupabaseStore] Could not clean up user after missing profile trigger:', cleanupErr.message);
+    // 4. Hash password on the server (scrypt) and create auto-confirmed Auth user
+    //    so signup/login never blocks on confirmation emails.
+    const passwordHash = hashPasswordScrypt(input.password);
+    const { data: createdAuth, error: createAuthErr } = await this.sb.auth.admin.createUser({
+      email: emailNorm,
+      password: input.password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: input.fullName.trim(),
+        class_id: input.classId,
+      },
+      app_metadata: {
+        password_hash: passwordHash,
+      },
+    });
+    if (createAuthErr) {
+      const detail = extractSupabaseAuthErrorDetail(createAuthErr);
+      if (detail.appCode === 'EMAIL_EXISTS' || /already|duplicate|exists/i.test(createAuthErr.message || '')) {
+        throw new SupabaseAuthFlowError('EMAIL_EXISTS', {
+          supabaseCode: detail.supabaseCode || 'user_already_exists',
+          httpStatus: 409,
+        });
       }
-      throw new SupabaseAuthFlowError('PROFILE_TRIGGER_FAILED', {
-        supabaseCode: 'profile_missing_after_signup',
-        httpStatus: 500,
+      throw new SupabaseAuthFlowError(detail.appCode, {
+        supabaseCode: detail.supabaseCode,
+        httpStatus: detail.httpStatus,
       });
     }
 
-    // 7. Insert pending RFID card; rollback auth user on failure
+    const userId = createdAuth.user?.id;
+    if (!userId) throw new Error('AUTH_PROVIDER_ERROR');
+
+    // 5. Ensure public.profiles row exists (trigger fallback) and store scrypt hash
+    const profileReady = await this.verifyProfileCreated(userId);
+    if (!profileReady) {
+      const { error: upsertErr } = await this.sb.from('profiles').upsert({
+        id: userId,
+        full_name: input.fullName.trim(),
+        email: emailNorm,
+        class_id: input.classId,
+        role: 'student',
+        is_active: true,
+      });
+      if (upsertErr) {
+        await this.sb.auth.admin.deleteUser(userId).catch(() => {});
+        throw new SupabaseAuthFlowError('PROFILE_TRIGGER_FAILED', {
+          supabaseCode: 'profile_upsert_failed',
+          httpStatus: 500,
+        });
+      }
+    }
+
+    // Store password_hash in profiles if the column exists (safe fallback if migration not yet applied,
+    // since app_metadata.password_hash is already persisted server-side).
+    await this.sb
+      .from('profiles')
+      .update({ password_hash: passwordHash, email: emailNorm })
+      .eq('id', userId)
+      .then(() => null, () => null);
+
+    // 6. Insert pending RFID card; rollback Auth user & profile on failure
     const uidMasked = maskUid(uidNorm);
     const { error: cardErr } = await this.sb.from('rfid_cards').insert({
       user_id: userId,
@@ -267,18 +242,78 @@ export class SupabaseStore {
       role: 'student' as const,
       uid_masked: uidMasked,
       rfid_status: 'pending' as const,
-      email_confirmation_required: !authData.session,
-      access_token: authData.session?.access_token || null,
+      email_confirmation_required: false,
+      access_token: null as string | null,
     };
   }
 
   async loginStudent(email: string, password: string) {
-    // Request-scoped ANON Auth client: never shared between concurrent student logins
+    const emailNorm = email.trim().toLowerCase();
+
+    // 1. Adım: E-posta (Gmail / okul adresi) kayıtlı profillerle eşleşiyor mu?
+    const { data: profileRow, error: profileErr } = await this.sb
+      .from('profiles')
+      .select('*, classes(name)')
+      .ilike('email', emailNorm)
+      .maybeSingle();
+
+    if (profileErr) throw new Error('PROFILE_LOOKUP_FAILED');
+    if (!profileRow) {
+      throw new SupabaseAuthFlowError('INVALID_CREDENTIALS', {
+        supabaseCode: 'email_not_found',
+        httpStatus: 401,
+      });
+    }
+
+    const clsRel = (profileRow as Record<string, unknown>).classes as { name?: string } | null;
+    const profile: ProfileRecord = {
+      id: profileRow.id,
+      full_name: profileRow.full_name,
+      email: profileRow.email,
+      class_id: profileRow.class_id,
+      class_name: clsRel?.name || null,
+      role: profileRow.role,
+      is_active: profileRow.is_active,
+      created_at: profileRow.created_at,
+    };
+
+    // 2. Adım: Girilen şifre eşleşen hesabın kayıtlı şifresiyle uyuşuyor mu?
+    let storedHash =
+      typeof (profileRow as Record<string, unknown>).password_hash === 'string'
+        ? String((profileRow as Record<string, unknown>).password_hash)
+        : '';
+
+    if (!storedHash) {
+      const authUserRes = await this.sb.auth.admin.getUserById(profileRow.id).catch(() => null);
+      const appMetaHash = authUserRes?.data?.user?.app_metadata?.password_hash;
+      if (typeof appMetaHash === 'string') {
+        storedHash = appMetaHash;
+      }
+    }
+
+    if (storedHash && storedHash.includes(':')) {
+      const matches = verifyPasswordScrypt(password, storedHash);
+      if (!matches) {
+        throw new SupabaseAuthFlowError('INVALID_CREDENTIALS', {
+          supabaseCode: 'invalid_credentials',
+          httpStatus: 401,
+        });
+      }
+      if (!profile.is_active) throw new Error('ACCOUNT_DISABLED');
+      if (profile.role !== 'student') throw new Error('ROLE_FORBIDDEN');
+      return {
+        profile,
+        access_token: null as string | null,
+        refresh_token: null as string | null,
+      };
+    }
+
+    // Legacy fallback for accounts created prior to direct scrypt profile auth
     const authClient = this.createAuthClient();
     if (!authClient) throw new Error('SUPABASE_AUTH_NOT_CONFIGURED');
 
     const { data, error } = await authClient.auth.signInWithPassword({
-      email: email.trim().toLowerCase(),
+      email: emailNorm,
       password,
     });
 
@@ -291,9 +326,6 @@ export class SupabaseStore {
     }
     if (!data.user) throw new Error('INVALID_CREDENTIALS');
     if (!data.session) throw new Error('EMAIL_NOT_CONFIRMED');
-
-    const profile = await this.getProfileById(data.user.id);
-    if (!profile) throw new Error('PROFILE_NOT_FOUND');
     if (!profile.is_active) throw new Error('ACCOUNT_DISABLED');
     if (profile.role !== 'student') throw new Error('ROLE_FORBIDDEN');
 
@@ -1298,5 +1330,82 @@ export class SupabaseStore {
     const { data, error } = await this.sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200);
     if (error) throw new Error(error.message);
     return (data || []) as AuditLogRecord[];
+  }
+
+  async resetDatabase(
+    actor: string,
+    options?: { deleteCatalogAndClasses?: boolean }
+  ): Promise<{
+    deletedAuthUsers: number;
+    deletedProfiles: number;
+    deletedCards: number;
+    deletedEvents: number;
+    deletedCatalogAndClasses: boolean;
+  }> {
+    const deleteCatalogAndClasses = Boolean(options?.deleteCatalogAndClasses);
+    const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+    const countTable = async (table: string) => {
+      const { count } = await this.sb.from(table).select('*', { count: 'exact', head: true });
+      return count || 0;
+    };
+
+    const deletedProfiles = await countTable('profiles');
+    const deletedCards = await countTable('rfid_cards');
+    const deletedEvents = await countTable('recycling_events');
+
+    const deleteAllFrom = async (table: string) => {
+      const { error } = await this.sb.from(table).delete().neq('id', NIL_UUID);
+      if (error) throw new Error(`${table}: ${error.message}`);
+    };
+
+    await deleteAllFrom('reward_redemptions');
+    await deleteAllFrom('point_transactions');
+    await deleteAllFrom('user_badges');
+    await deleteAllFrom('mission_progress');
+    await deleteAllFrom('recycling_events');
+    await deleteAllFrom('rfid_cards');
+    await deleteAllFrom('profiles');
+    await deleteAllFrom('audit_logs');
+
+    if (deleteCatalogAndClasses) {
+      await deleteAllFrom('rewards');
+      await deleteAllFrom('missions');
+      await deleteAllFrom('badges');
+      await deleteAllFrom('impact_factors');
+      await deleteAllFrom('classes');
+    }
+
+    let deletedAuthUsers = 0;
+    let page = 1;
+    while (true) {
+      const { data, error } = await this.sb.auth.admin.listUsers({ page, perPage: 200 });
+      if (error) throw new Error(`auth.users: ${error.message}`);
+      const users = data?.users || [];
+      if (users.length === 0) break;
+      for (const u of users) {
+        const { error: delErr } = await this.sb.auth.admin.deleteUser(u.id);
+        if (delErr) throw new Error(`auth.deleteUser(${u.id}): ${delErr.message}`);
+        deletedAuthUsers += 1;
+      }
+      if (users.length < 200) break;
+      page += 1;
+    }
+
+    await this.addAuditLog(actor, 'database_reset', 'database', null, {
+      deletedAuthUsers,
+      deletedProfiles,
+      deletedCards,
+      deletedEvents,
+      deleteCatalogAndClasses,
+    });
+
+    return {
+      deletedAuthUsers,
+      deletedProfiles,
+      deletedCards,
+      deletedEvents,
+      deletedCatalogAndClasses: deleteCatalogAndClasses,
+    };
   }
 }

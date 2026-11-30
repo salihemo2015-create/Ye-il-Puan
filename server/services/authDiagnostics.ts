@@ -41,8 +41,12 @@ export function getRecentAuthDiagnosticLogs(): AuthAttemptLogEntry[] {
   return [...recentAuthLogs];
 }
 
-export function clearAuthDiagnosticLogsForTest(): void {
+export function clearAuthAttemptLogs(): void {
   recentAuthLogs.length = 0;
+}
+
+export function clearAuthDiagnosticLogsForTest(): void {
+  clearAuthAttemptLogs();
 }
 
 export type CheckStatus = 'green' | 'yellow' | 'red';

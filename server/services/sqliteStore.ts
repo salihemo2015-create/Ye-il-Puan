@@ -16,6 +16,7 @@ import {
   type RankingMode,
   type WeightMethod,
 } from './recyclingLogic';
+import { hashPasswordScrypt, verifyPasswordScrypt } from './passwordUtils';
 import type {
   AuditLogRecord,
   BadgeRecord,
@@ -30,21 +31,6 @@ import type {
   RewardRedemptionRecord,
   RfidCardRecord,
 } from './types';
-
-function hashPasswordScrypt(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-function verifyPasswordScrypt(password: string, stored: string): boolean {
-  const [salt, expectedHex] = stored.split(':');
-  if (!salt || !expectedHex) return false;
-  const actual = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHex, 'hex');
-  if (actual.length !== expected.length) return false;
-  return crypto.timingSafeEqual(actual, expected);
-}
 
 const DB_DIR = path.resolve(process.cwd(), '.data');
 const DB_PATH = path.join(DB_DIR, 'yesilpuan.db');
@@ -462,7 +448,7 @@ export class SqliteStore {
     const cls = this.db.prepare('SELECT id, name FROM classes WHERE id = ? AND is_active = 1').get(input.classId) as { id: string; name: string } | undefined;
     if (!cls) throw new Error('CLASS_NOT_FOUND');
 
-    const existingEmail = this.db.prepare('SELECT id FROM profiles WHERE email = ?').get(emailNorm);
+    const existingEmail = this.db.prepare('SELECT id FROM profiles WHERE LOWER(email) = ?').get(emailNorm);
     if (existingEmail) throw new Error('EMAIL_EXISTS');
 
     const existingUid = this.db.prepare('SELECT id FROM rfid_cards WHERE uid_norm = ?').get(uidNorm);
@@ -501,14 +487,18 @@ export class SqliteStore {
   }
 
   loginStudent(email: string, password: string): ProfileRecord {
+    const emailNorm = email.trim().toLowerCase();
+    // 1. Adım: E-posta değeri kayıtlı hesaplarda eşleşiyor mu?
     const row = this.db
       .prepare(
         `SELECT p.*, c.name as class_name FROM profiles p
          LEFT JOIN classes c ON c.id = p.class_id
-         WHERE p.email = ?`
+         WHERE LOWER(p.email) = ?`
       )
-      .get(email.trim().toLowerCase()) as Record<string, unknown> | undefined;
+      .get(emailNorm) as Record<string, unknown> | undefined;
     if (!row) throw new Error('INVALID_CREDENTIALS');
+
+    // 2. Adım: Girilen şifre eşleşen hesabın şifresiyle uyuşuyor mu?
     if (!verifyPasswordScrypt(password, String(row.password_hash))) throw new Error('INVALID_CREDENTIALS');
     if (!Boolean(row.is_active)) throw new Error('ACCOUNT_DISABLED');
     if (row.role !== 'student') throw new Error('ROLE_FORBIDDEN');
@@ -1793,5 +1783,60 @@ export class SqliteStore {
       details: JSON.parse(String(r.details || '{}')),
       created_at: String(r.created_at),
     }));
+  }
+
+  resetDatabase(
+    actor: string,
+    options?: { deleteCatalogAndClasses?: boolean }
+  ): {
+    deletedAuthUsers: number;
+    deletedProfiles: number;
+    deletedCards: number;
+    deletedEvents: number;
+    deletedCatalogAndClasses: boolean;
+  } {
+    const deleteCatalogAndClasses = Boolean(options?.deleteCatalogAndClasses);
+    let deletedProfiles = 0;
+    let deletedCards = 0;
+    let deletedEvents = 0;
+
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM reward_redemptions').run();
+      this.db.prepare('DELETE FROM point_transactions').run();
+      this.db.prepare('DELETE FROM user_badges').run();
+      this.db.prepare('DELETE FROM mission_progress').run();
+      deletedEvents = Number(this.db.prepare('DELETE FROM recycling_events').run().changes || 0);
+      deletedCards = Number(this.db.prepare('DELETE FROM rfid_cards').run().changes || 0);
+      deletedProfiles = Number(this.db.prepare('DELETE FROM profiles').run().changes || 0);
+      this.db.prepare('DELETE FROM audit_logs').run();
+
+      if (deleteCatalogAndClasses) {
+        this.db.prepare('DELETE FROM rewards').run();
+        this.db.prepare('DELETE FROM missions').run();
+        this.db.prepare('DELETE FROM badges').run();
+        this.db.prepare('DELETE FROM impact_factors').run();
+        this.db.prepare('DELETE FROM classes').run();
+      }
+
+      this.addAuditLog(actor, 'database_reset', 'database', null, {
+        deletedProfiles,
+        deletedCards,
+        deletedEvents,
+        deleteCatalogAndClasses,
+      });
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return {
+      deletedAuthUsers: deletedProfiles,
+      deletedProfiles,
+      deletedCards,
+      deletedEvents,
+      deletedCatalogAndClasses: deleteCatalogAndClasses,
+    };
   }
 }

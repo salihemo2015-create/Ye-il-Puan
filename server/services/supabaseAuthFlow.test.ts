@@ -8,14 +8,15 @@ interface MockUserRow {
   email: string;
   password: string;
   email_confirmed_at: string | null;
-  full_name: string;
-  class_id: string | null;
+  user_metadata: { full_name?: string; class_id?: string };
+  app_metadata: Record<string, unknown>;
 }
 
 interface MockProfileRow {
   id: string;
   full_name: string;
   email: string;
+  password_hash?: string | null;
   class_id: string | null;
   role: 'student' | 'admin';
   is_active: boolean;
@@ -31,9 +32,7 @@ interface MockRfidRow {
 }
 
 function createMockSupabaseHarness(options?: {
-  autoConfirm?: boolean;
   simulateBrokenTrigger?: boolean;
-  simulateObfuscatedExisting?: boolean;
   simulateCardInsertError?: { code?: string; message: string } | null;
   simulateRateLimitOnLogin?: boolean;
 }) {
@@ -44,51 +43,116 @@ function createMockSupabaseHarness(options?: {
     ['cls-inactive', { id: 'cls-inactive', name: '9-Z', is_active: false }],
   ]);
   const rfidCards: MockRfidRow[] = [];
+  const auditLogs: Array<Record<string, unknown>> = [];
   const deletedUserIds: string[] = [];
   const authClientInstances: object[] = [];
   let seq = 1;
 
   function makeTableQuery(table: string) {
-    const filters: Array<{ op: 'eq' | 'ilike'; col: string; val: unknown }> = [];
+    const filters: Array<{ op: 'eq' | 'neq' | 'ilike'; col: string; val: unknown }> = [];
     let insertPayload: Record<string, unknown> | null = null;
+    let updatePayload: Record<string, unknown> | null = null;
+    let deleteMode = false;
+    let headCountMode = false;
+
+    const matchRow = (row: Record<string, unknown>) =>
+      filters.every((f) => {
+        const actual = String(row[f.col] ?? '');
+        const target = String(f.val ?? '');
+        if (f.op === 'ilike') return actual.toLowerCase() === target.toLowerCase();
+        if (f.op === 'neq') return actual !== target;
+        return actual === target;
+      });
 
     const executeSelect = async () => {
       if (table === 'classes') {
-        const list = [...classes.values()].filter((row) =>
-          filters.every((f) => String((row as Record<string, unknown>)[f.col]) === String(f.val))
-        );
-        return { data: list, error: null };
+        const list = [...classes.values()].filter((row) => matchRow(row as unknown as Record<string, unknown>));
+        return { data: list, count: list.length, error: null };
       }
       if (table === 'rfid_cards') {
-        const list = rfidCards.filter((row) =>
-          filters.every((f) => String((row as unknown as Record<string, unknown>)[f.col]) === String(f.val))
-        );
-        return { data: list, error: null };
+        const list = rfidCards.filter((row) => matchRow(row as unknown as Record<string, unknown>));
+        return { data: list, count: list.length, error: null };
       }
       if (table === 'profiles') {
         const list = [...profiles.values()]
-          .filter((row) =>
-            filters.every((f) => {
-              const actual = String((row as unknown as Record<string, unknown>)[f.col] ?? '');
-              const target = String(f.val ?? '');
-              return f.op === 'ilike' ? actual.toLowerCase() === target.toLowerCase() : actual === target;
-            })
-          )
+          .filter((row) => matchRow(row as unknown as Record<string, unknown>))
           .map((row) => ({
             ...row,
             classes: row.class_id && classes.has(row.class_id) ? { name: classes.get(row.class_id)!.name } : null,
           }));
-        return { data: list, error: null };
+        return { data: list, count: list.length, error: null };
       }
-      return { data: [], error: null };
+      return { data: [], count: 0, error: null };
+    };
+
+    const runMutation = async () => {
+      if (deleteMode) {
+        if (table === 'rfid_cards') {
+          for (let i = rfidCards.length - 1; i >= 0; i--) {
+            if (matchRow(rfidCards[i] as unknown as Record<string, unknown>)) rfidCards.splice(i, 1);
+          }
+        } else if (table === 'profiles') {
+          for (const [k, v] of profiles.entries()) {
+            if (matchRow(v as unknown as Record<string, unknown>)) profiles.delete(k);
+          }
+        } else if (table === 'classes') {
+          for (const [k, v] of classes.entries()) {
+            if (matchRow(v as unknown as Record<string, unknown>)) classes.delete(k);
+          }
+        } else if (table === 'audit_logs') {
+          auditLogs.length = 0;
+        }
+        return { data: null, error: null };
+      }
+
+      if (updatePayload && table === 'profiles') {
+        for (const [k, v] of profiles.entries()) {
+          if (matchRow(v as unknown as Record<string, unknown>)) {
+            profiles.set(k, { ...v, ...updatePayload } as MockProfileRow);
+          }
+        }
+        return { data: null, error: null };
+      }
+
+      if (insertPayload) {
+        if (table === 'rfid_cards') {
+          if (options?.simulateCardInsertError) {
+            return { data: null, error: options.simulateCardInsertError };
+          }
+          const duplicate = rfidCards.find((c) => c.uid_norm === insertPayload!.uid_norm);
+          if (duplicate) {
+            return { data: null, error: { code: '23505', message: 'duplicate uid_norm' } };
+          }
+          const row: MockRfidRow = {
+            id: `card-${seq++}`,
+            user_id: String(insertPayload!.user_id),
+            uid_norm: String(insertPayload!.uid_norm),
+            uid_masked: String(insertPayload!.uid_masked),
+            status: String(insertPayload!.status || 'pending'),
+          };
+          rfidCards.push(row);
+          return { data: row, error: null };
+        }
+        if (table === 'audit_logs') {
+          auditLogs.push(insertPayload);
+          return { data: insertPayload, error: null };
+        }
+      }
+
+      return executeSelect();
     };
 
     const chain = {
-      select(_cols?: string) {
+      select(_cols?: string, opts?: { count?: string; head?: boolean }) {
+        if (opts?.head) headCountMode = true;
         return chain;
       },
       eq(col: string, val: unknown) {
         filters.push({ op: 'eq', col, val });
+        return chain;
+      },
+      neq(col: string, val: unknown) {
+        filters.push({ op: 'neq', col, val });
         return chain;
       },
       ilike(col: string, val: unknown) {
@@ -97,35 +161,45 @@ function createMockSupabaseHarness(options?: {
       },
       insert(payload: Record<string, unknown>) {
         insertPayload = payload;
-        return {
-          then(resolve: (val: unknown) => unknown) {
-            if (table === 'rfid_cards') {
-              if (options?.simulateCardInsertError) {
-                return Promise.resolve({ data: null, error: options.simulateCardInsertError }).then(resolve);
-              }
-              const duplicate = rfidCards.find((c) => c.uid_norm === insertPayload!.uid_norm);
-              if (duplicate) {
-                return Promise.resolve({ data: null, error: { code: '23505', message: 'duplicate uid_norm' } }).then(
-                  resolve
-                );
-              }
-              const row: MockRfidRow = {
-                id: `card-${seq++}`,
-                user_id: String(insertPayload!.user_id),
-                uid_norm: String(insertPayload!.uid_norm),
-                uid_masked: String(insertPayload!.uid_masked),
-                status: String(insertPayload!.status || 'pending'),
-              };
-              rfidCards.push(row);
-              return Promise.resolve({ data: row, error: null }).then(resolve);
-            }
-            return Promise.resolve({ data: null, error: null }).then(resolve);
-          },
-        };
+        return chain;
+      },
+      update(payload: Record<string, unknown>) {
+        updatePayload = payload;
+        return chain;
+      },
+      delete() {
+        deleteMode = true;
+        return chain;
+      },
+      async upsert(payload: Record<string, unknown>) {
+        if (table === 'profiles') {
+          const id = String(payload.id);
+          const row: MockProfileRow = {
+            id,
+            full_name: String(payload.full_name || ''),
+            email: String(payload.email || '').toLowerCase(),
+            password_hash: typeof payload.password_hash === 'string' ? payload.password_hash : null,
+            class_id: payload.class_id ? String(payload.class_id) : null,
+            role: payload.role === 'admin' ? 'admin' : 'student',
+            is_active: payload.is_active !== false,
+            created_at: new Date().toISOString(),
+          };
+          profiles.set(id, row);
+          return { data: row, error: null };
+        }
+        return { data: null, error: null };
       },
       async maybeSingle() {
         const res = await executeSelect();
         return { data: res.data[0] ?? null, error: res.error };
+      },
+      then(resolve: (val: unknown) => unknown, reject?: (err: unknown) => unknown) {
+        if (headCountMode) {
+          return executeSelect()
+            .then((r) => ({ data: null, count: r.count, error: r.error }))
+            .then(resolve, reject);
+        }
+        return runMutation().then(resolve, reject);
       },
     };
     return chain;
@@ -137,9 +211,57 @@ function createMockSupabaseHarness(options?: {
     },
     auth: {
       admin: {
+        async createUser(args: {
+          email: string;
+          password: string;
+          email_confirm?: boolean;
+          user_metadata?: { full_name?: string; class_id?: string };
+          app_metadata?: Record<string, unknown>;
+        }) {
+          const email = args.email.trim().toLowerCase();
+          const existing = [...users.values()].find((u) => u.email === email);
+          if (existing) {
+            return {
+              data: { user: null },
+              error: { code: 'user_already_exists', message: 'User already registered', status: 422 },
+            };
+          }
+          const id = `user-${seq++}`;
+          const confirmedAt = args.email_confirm ? new Date().toISOString() : null;
+          const user: MockUserRow = {
+            id,
+            email,
+            password: args.password,
+            email_confirmed_at: confirmedAt,
+            user_metadata: args.user_metadata || {},
+            app_metadata: args.app_metadata || {},
+          };
+          users.set(id, user);
+
+          if (!options?.simulateBrokenTrigger) {
+            profiles.set(id, {
+              id,
+              full_name: user.user_metadata.full_name || '',
+              email,
+              password_hash: null,
+              class_id: user.user_metadata.class_id || null,
+              role: 'student',
+              is_active: true,
+              created_at: new Date().toISOString(),
+            });
+          }
+
+          return {
+            data: { user },
+            error: null,
+          };
+        },
         async getUserById(id: string) {
           const u = users.get(id) ?? null;
           return { data: { user: u }, error: null };
+        },
+        async listUsers() {
+          return { data: { users: [...users.values()] }, error: null };
         },
         async deleteUser(id: string) {
           deletedUserIds.push(id);
@@ -154,57 +276,6 @@ function createMockSupabaseHarness(options?: {
   const createAuthClient = () => {
     const client = {
       auth: {
-        async signUp(args: {
-          email: string;
-          password: string;
-          options?: { data?: { full_name?: string; class_id?: string } };
-        }) {
-          const email = args.email.trim().toLowerCase();
-          const existing = [...users.values()].find((u) => u.email === email);
-          if (existing) {
-            if (options?.simulateObfuscatedExisting) {
-              return { data: { user: { id: existing.id, identities: [] }, session: null }, error: null };
-            }
-            return {
-              data: { user: null, session: null },
-              error: { code: 'user_already_exists', message: 'User already registered', status: 422 },
-            };
-          }
-
-          const id = `user-${seq++}`;
-          const confirmedAt = options?.autoConfirm ? new Date().toISOString() : null;
-          const user: MockUserRow = {
-            id,
-            email,
-            password: args.password,
-            email_confirmed_at: confirmedAt,
-            full_name: args.options?.data?.full_name || '',
-            class_id: args.options?.data?.class_id || null,
-          };
-          users.set(id, user);
-
-          if (!options?.simulateBrokenTrigger) {
-            profiles.set(id, {
-              id,
-              full_name: user.full_name,
-              email,
-              class_id: user.class_id,
-              role: 'student',
-              is_active: true,
-              created_at: new Date().toISOString(),
-            });
-          }
-
-          return {
-            data: {
-              user: { id, email, identities: [{ id: 'id-1' }], email_confirmed_at: confirmedAt },
-              session: confirmedAt
-                ? { access_token: `token-for-${id}`, refresh_token: `refresh-for-${id}` }
-                : null,
-            },
-            error: null,
-          };
-        },
         async signInWithPassword(args: { email: string; password: string }) {
           if (options?.simulateRateLimitOnLogin) {
             return {
@@ -247,57 +318,43 @@ function createMockSupabaseHarness(options?: {
     profileCheckDelayMs: 0,
   });
 
-  return { store, users, profiles, rfidCards, deletedUserIds, authClientInstances };
+  return { store, users, profiles, rfidCards, auditLogs, deletedUserIds, authClientInstances, classes };
 }
 
-test('Registration scenarios 1-5: confirmed signup, email-confirmation-required signup, bad class, bad UID, duplicate UID', async () => {
-  // 1. Auto-confirmed registration
-  const h1 = createMockSupabaseHarness({ autoConfirm: true });
+test('Direct profile auth registration handles auto-confirm, trigger fallback, validation, duplicates, and rollback', async () => {
+  // 1. Register stores normalized email, scrypt password_hash, pending RFID, and does not require email confirmation
+  const h1 = createMockSupabaseHarness();
   const r1 = await h1.store.registerStudent({
     fullName: 'Zeynep Kaya',
-    email: '  Zeynep.Kaya@Okul.Edu.Tr ',
+    email: '  Zeynep.Kaya@Gmail.Com ',
     password: 'StrongPassword123',
     classId: 'cls-9a',
     uidRaw: 'AA:BB:CC:11',
   });
-  assert.equal(r1.email, 'zeynep.kaya@okul.edu.tr');
+  assert.equal(r1.email, 'zeynep.kaya@gmail.com');
   assert.equal(r1.email_confirmation_required, false);
-  assert.ok(r1.access_token);
   assert.equal(r1.rfid_status, 'pending');
+  assert.ok(h1.profiles.get(r1.id)?.password_hash?.includes(':'));
 
-  // 2. Email-confirmation-required registration
-  const h2 = createMockSupabaseHarness({ autoConfirm: false });
-  const r2 = await h2.store.registerStudent({
-    fullName: 'Ali Yılmaz',
-    email: 'Ali@Okul.Edu.Tr',
-    password: 'StrongPassword123',
-    classId: 'cls-9a',
-    uidRaw: 'AA:BB:CC:22',
-  });
-  assert.equal(r2.email, 'ali@okul.edu.tr');
-  assert.equal(r2.email_confirmation_required, true);
-  assert.equal(r2.access_token, null);
-
-  // 3. Inactive or missing class fails before Auth signup
+  // 2. Inactive class rejected before creating user
   await assert.rejects(
     () =>
-      h2.store.registerStudent({
+      h1.store.registerStudent({
         fullName: 'Test Öğrenci',
-        email: 'badclass@okul.edu.tr',
+        email: 'badclass@gmail.com',
         password: 'StrongPassword123',
         classId: 'cls-inactive',
         uidRaw: '11223344',
       }),
     /CLASS_NOT_FOUND/
   );
-  assert.equal(h2.users.size, 1);
 
-  // 4. Short/invalid RFID UID rejected
+  // 3. Short RFID UID rejected
   await assert.rejects(
     () =>
-      h2.store.registerStudent({
+      h1.store.registerStudent({
         fullName: 'Test Öğrenci',
-        email: 'baduid@okul.edu.tr',
+        email: 'baduid@gmail.com',
         password: 'StrongPassword123',
         classId: 'cls-9a',
         uidRaw: 'A1:',
@@ -305,126 +362,53 @@ test('Registration scenarios 1-5: confirmed signup, email-confirmation-required 
     /INVALID_UID/
   );
 
-  // 5. Duplicate RFID UID rejected before Auth signup
+  // 4. Duplicate RFID UID rejected
   await assert.rejects(
     () =>
-      h2.store.registerStudent({
+      h1.store.registerStudent({
         fullName: 'Başka Öğrenci',
-        email: 'other@okul.edu.tr',
+        email: 'other@gmail.com',
         password: 'StrongPassword123',
         classId: 'cls-9a',
-        uidRaw: 'aabbcc22',
+        uidRaw: 'aabbcc11',
       }),
     /UID_EXISTS/
   );
-  assert.equal(h2.users.size, 1);
-});
 
-test('Registration scenarios 6-10: duplicate confirmed, duplicate unconfirmed, obfuscated duplicate, broken trigger cleanup, card insert rollback', async () => {
-  // 6 & 7. Confirmed & Unconfirmed existing email rejection
-  const hUnconf = createMockSupabaseHarness({ autoConfirm: false });
-  await hUnconf.store.registerStudent({
-    fullName: 'Mert Arslan',
-    email: 'mert@okul.edu.tr',
-    password: 'OldPassword123',
-    classId: 'cls-9a',
-    uidRaw: 'DE112233',
-  });
+  // 5. Duplicate email (case-insensitive) rejected
   await assert.rejects(
     () =>
-      hUnconf.store.registerStudent({
-        fullName: 'Mert Arslan',
-        email: 'MERT@OKUL.EDU.TR',
-        password: 'NewPassword999',
+      h1.store.registerStudent({
+        fullName: 'Zeynep Tekrar',
+        email: 'ZEYNEP.KAYA@GMAIL.COM',
+        password: 'AnotherPassword999',
         classId: 'cls-9a',
         uidRaw: 'DE445566',
-      }),
-    /EMAIL_EXISTS_UNCONFIRMED/
-  );
-
-  const hConf = createMockSupabaseHarness({ autoConfirm: true });
-  await hConf.store.registerStudent({
-    fullName: 'Mert Arslan',
-    email: 'mert@okul.edu.tr',
-    password: 'OldPassword123',
-    classId: 'cls-9a',
-    uidRaw: 'DE112233',
-  });
-  // A confirmed existing student can use the registration form to sign in.
-  // The existing RFID UID and an inactive class value do not create a second card
-  // or block authentication; the stored account data remains authoritative.
-  const duplicateLogin = await hConf.store.registerStudent({
-    fullName: 'Mert Arslan',
-    email: 'MERT@OKUL.EDU.TR',
-    password: 'OldPassword123',
-    classId: 'cls-inactive',
-    uidRaw: 'DE112233',
-  });
-  assert.equal(duplicateLogin.email, 'mert@okul.edu.tr');
-  assert.equal(duplicateLogin.email_confirmation_required, false);
-  assert.ok(duplicateLogin.access_token);
-  assert.equal(hConf.rfidCards.length, 1);
-
-  await assert.rejects(
-    () =>
-      hConf.store.registerStudent({
-        fullName: 'Mert Arslan',
-        email: 'mert@okul.edu.tr',
-        password: 'WrongPassword123',
-        classId: 'cls-9a',
-        uidRaw: 'DE445566',
-      }),
-    /INVALID_CREDENTIALS/
-  );
-
-  // 8. Obfuscated existing user (identities: []) when no profile row exists
-  const hObf = createMockSupabaseHarness({ autoConfirm: true, simulateObfuscatedExisting: true });
-  hObf.users.set('orphan-1', {
-    id: 'orphan-1',
-    email: 'obf@okul.edu.tr',
-    password: 'Secret123',
-    email_confirmed_at: new Date().toISOString(),
-    full_name: 'Obf',
-    class_id: 'cls-9a',
-  });
-  await assert.rejects(
-    () =>
-      hObf.store.registerStudent({
-        fullName: 'Obf',
-        email: 'obf@okul.edu.tr',
-        password: 'Secret123',
-        classId: 'cls-9a',
-        uidRaw: '99887766',
       }),
     /EMAIL_EXISTS/
   );
 
-  // 9. Broken handle_new_user() trigger does NOT silently succeed and cleans up Auth user
-  const hTrig = createMockSupabaseHarness({ autoConfirm: true, simulateBrokenTrigger: true });
-  await assert.rejects(
-    () =>
-      hTrig.store.registerStudent({
-        fullName: 'Trigger Fail',
-        email: 'trig@okul.edu.tr',
-        password: 'Password123',
-        classId: 'cls-9a',
-        uidRaw: '77665544',
-      }),
-    /PROFILE_TRIGGER_FAILED/
-  );
-  assert.equal(hTrig.deletedUserIds.length, 1);
-  assert.equal(hTrig.users.size, 0);
+  // 6. Missing trigger falls back to direct profile upsert cleanly (registration succeeds!)
+  const hTrig = createMockSupabaseHarness({ simulateBrokenTrigger: true });
+  const rTrig = await hTrig.store.registerStudent({
+    fullName: 'Trigger Fallback',
+    email: 'fallback@gmail.com',
+    password: 'Password123!',
+    classId: 'cls-9a',
+    uidRaw: '77665544',
+  });
+  assert.equal(hTrig.profiles.has(rTrig.id), true);
+  assert.ok(hTrig.profiles.get(rTrig.id)?.password_hash?.includes(':'));
 
-  // 10. RFID insert failure rolls back Auth user cleanly
+  // 7. RFID insert failure rolls back Auth user & profile cleanly
   const hCardErr = createMockSupabaseHarness({
-    autoConfirm: true,
     simulateCardInsertError: { message: 'db write failure' },
   });
   await assert.rejects(
     () =>
       hCardErr.store.registerStudent({
         fullName: 'Card Fail',
-        email: 'cardfail@okul.edu.tr',
+        email: 'cardfail@gmail.com',
         password: 'Password123',
         classId: 'cls-9a',
         uidRaw: '66554433',
@@ -433,113 +417,76 @@ test('Registration scenarios 6-10: duplicate confirmed, duplicate unconfirmed, o
   );
   assert.equal(hCardErr.deletedUserIds.length, 1);
   assert.equal(hCardErr.users.size, 0);
+  assert.equal(hCardErr.profiles.size, 0);
 });
 
-test('Login scenarios 1-10: valid login with pending RFID, case-insensitive email, wrong password, unconfirmed, missing profile, disabled, admin forbidden, rate limit, concurrent isolation', async () => {
-  // 1 & 2. Register and login with pending RFID and uppercase email
-  const h = createMockSupabaseHarness({ autoConfirm: true });
-  const reg = await h.store.registerStudent({
+test('2-step email+password verification, legacy fallback, role/disabled checks, and full database reset', async () => {
+  const h = createMockSupabaseHarness();
+  await h.store.registerStudent({
     fullName: 'Elif Şahin',
-    email: 'Elif.Sahin@Okul.Edu.Tr',
+    email: 'Elif.Sahin@Gmail.Com',
     password: 'CorrectPassword123!',
     classId: 'cls-9a',
     uidRaw: 'AA11BB22',
   });
-  assert.equal(reg.rfid_status, 'pending');
 
-  const loginOk = await h.store.loginStudent('  ELIF.SAHIN@OKUL.EDU.TR ', 'CorrectPassword123!');
-  assert.equal(loginOk.profile.email, 'elif.sahin@okul.edu.tr');
-  assert.ok(loginOk.access_token.startsWith('token-for-'));
+  // 1. Step 1 (email match, case-insensitive) + Step 2 (scrypt password match) opens account immediately
+  const loginOk = await h.store.loginStudent('  ELIF.SAHIN@GMAIL.COM ', 'CorrectPassword123!');
+  assert.equal(loginOk.profile.email, 'elif.sahin@gmail.com');
 
-  // 3. Wrong password -> INVALID_CREDENTIALS
+  // 2. Non-existent email fails Step 1 with INVALID_CREDENTIALS
   await assert.rejects(
-    () => h.store.loginStudent('elif.sahin@okul.edu.tr', 'WrongPassword!'),
+    () => h.store.loginStudent('nonexistent@gmail.com', 'CorrectPassword123!'),
     /INVALID_CREDENTIALS/
   );
 
-  // 4. Unconfirmed email -> EMAIL_NOT_CONFIRMED (not INVALID_CREDENTIALS)
-  const hUnconf = createMockSupabaseHarness({ autoConfirm: false });
-  await hUnconf.store.registerStudent({
-    fullName: 'Can Demir',
-    email: 'can@okul.edu.tr',
-    password: 'Password123!',
-    classId: 'cls-9a',
-    uidRaw: 'CC33DD44',
-  });
+  // 3. Matching email + wrong password fails Step 2 with INVALID_CREDENTIALS
   await assert.rejects(
-    () => hUnconf.store.loginStudent('can@okul.edu.tr', 'Password123!'),
-    /EMAIL_NOT_CONFIRMED/
+    () => h.store.loginStudent('elif.sahin@gmail.com', 'WrongPassword!'),
+    /INVALID_CREDENTIALS/
   );
 
-  // 5. Missing profile row -> PROFILE_NOT_FOUND
+  // 4. Disabled student account rejected after password match
   const userObj = [...h.users.values()][0];
-  h.profiles.delete(userObj.id);
+  h.profiles.get(userObj.id)!.is_active = false;
   await assert.rejects(
-    () => h.store.loginStudent('elif.sahin@okul.edu.tr', 'CorrectPassword123!'),
-    /PROFILE_NOT_FOUND/
-  );
-
-  // 6. Disabled student account -> ACCOUNT_DISABLED
-  h.profiles.set(userObj.id, {
-    id: userObj.id,
-    full_name: 'Elif Şahin',
-    email: 'elif.sahin@okul.edu.tr',
-    class_id: 'cls-9a',
-    role: 'student',
-    is_active: false,
-    created_at: new Date().toISOString(),
-  });
-  await assert.rejects(
-    () => h.store.loginStudent('elif.sahin@okul.edu.tr', 'CorrectPassword123!'),
+    () => h.store.loginStudent('elif.sahin@gmail.com', 'CorrectPassword123!'),
     /ACCOUNT_DISABLED/
   );
 
-  // 7. Admin role cannot login on student endpoint -> ROLE_FORBIDDEN
-  h.profiles.set(userObj.id, {
-    id: userObj.id,
-    full_name: 'Yönetici',
-    email: 'elif.sahin@okul.edu.tr',
-    class_id: null,
-    role: 'admin',
+  // 5. Admin role cannot login via student login
+  h.profiles.get(userObj.id)!.is_active = true;
+  h.profiles.get(userObj.id)!.role = 'admin';
+  await assert.rejects(
+    () => h.store.loginStudent('elif.sahin@gmail.com', 'CorrectPassword123!'),
+    /ROLE_FORBIDDEN/
+  );
+  h.profiles.get(userObj.id)!.role = 'student';
+
+  // 6. Legacy account without scrypt hash still checks Supabase Auth & surfaces unconfirmed / rate limit
+  const hLegacy = createMockSupabaseHarness({ simulateRateLimitOnLogin: true });
+  hLegacy.profiles.set('legacy-1', {
+    id: 'legacy-1',
+    full_name: 'Eski Öğrenci',
+    email: 'legacy@gmail.com',
+    password_hash: null,
+    class_id: 'cls-9a',
+    role: 'student',
     is_active: true,
     created_at: new Date().toISOString(),
   });
   await assert.rejects(
-    () => h.store.loginStudent('elif.sahin@okul.edu.tr', 'CorrectPassword123!'),
-    /ROLE_FORBIDDEN/
-  );
-
-  // 8. Rate limit -> AUTH_RATE_LIMITED
-  const hRate = createMockSupabaseHarness({ autoConfirm: true, simulateRateLimitOnLogin: true });
-  await assert.rejects(
-    () => hRate.store.loginStudent('anyone@okul.edu.tr', 'Password123!'),
+    () => hLegacy.store.loginStudent('legacy@gmail.com', 'Password123!'),
     /AUTH_RATE_LIMITED/
   );
 
-  // 9 & 10. Two concurrent students never share an Auth client or session
-  const hConc = createMockSupabaseHarness({ autoConfirm: true });
-  await hConc.store.registerStudent({
-    fullName: 'Öğrenci Bir',
-    email: 'bir@okul.edu.tr',
-    password: 'PasswordOne123',
-    classId: 'cls-9a',
-    uidRaw: '1111AAAA',
-  });
-  await hConc.store.registerStudent({
-    fullName: 'Öğrenci İki',
-    email: 'iki@okul.edu.tr',
-    password: 'PasswordTwo123',
-    classId: 'cls-9a',
-    uidRaw: '2222BBBB',
-  });
-  const clientsBeforeLogin = hConc.authClientInstances.length;
-  const [resOne, resTwo] = await Promise.all([
-    hConc.store.loginStudent('bir@okul.edu.tr', 'PasswordOne123'),
-    hConc.store.loginStudent('iki@okul.edu.tr', 'PasswordTwo123'),
-  ]);
-  assert.equal(hConc.authClientInstances.length, clientsBeforeLogin + 2);
-  assert.notEqual(hConc.authClientInstances[clientsBeforeLogin], hConc.authClientInstances[clientsBeforeLogin + 1]);
-  assert.equal(resOne.profile.email, 'bir@okul.edu.tr');
-  assert.equal(resTwo.profile.email, 'iki@okul.edu.tr');
-  assert.notEqual(resOne.access_token, resTwo.access_token);
+  // 7. Admin database reset deletes profiles, RFID cards, and Auth users cleanly
+  const summary = await h.store.resetDatabase('admin@okul.edu.tr', { deleteCatalogAndClasses: false });
+  assert.equal(summary.deletedProfiles, 1);
+  assert.equal(summary.deletedCards, 1);
+  assert.equal(summary.deletedAuthUsers, 1);
+  assert.equal(h.profiles.size, 0);
+  assert.equal(h.rfidCards.length, 0);
+  assert.equal(h.users.size, 0);
+  assert.equal(h.classes.size, 2);
 });

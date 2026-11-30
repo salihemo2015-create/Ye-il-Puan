@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../../components/UiStates';
@@ -35,6 +36,10 @@ export const AdminReportsSettings: React.FC = () => {
   const [diagLoading, setDiagLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [resetPanelOpen, setResetPanelOpen] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [deleteCatalogAndClasses, setDeleteCatalogAndClasses] = useState(false);
+  const [resettingDb, setResettingDb] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -93,6 +98,44 @@ export const AdminReportsSettings: React.FC = () => {
       setError(err instanceof ApiError ? err.message : 'Kurallar kaydedilemedi.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetDatabase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (resettingDb) return;
+    if (resetConfirmText.trim() !== 'SIFIRLA') {
+      setError('Onaylamak için kutuya SIFIRLA yazmalısınız.');
+      return;
+    }
+    setResettingDb(true);
+    setError(null);
+    setInfoMsg(null);
+    try {
+      const res = await api.post<{
+        ok: boolean;
+        message: string;
+        summary: {
+          deletedAuthUsers: number;
+          deletedProfiles: number;
+          deletedCards: number;
+          deletedEvents: number;
+        };
+      }>('/api/admin/database/reset', {
+        confirmText: resetConfirmText.trim(),
+        deleteCatalogAndClasses,
+      });
+      setResetPanelOpen(false);
+      setResetConfirmText('');
+      setDeleteCatalogAndClasses(false);
+      setInfoMsg(
+        `${res.message} (Silinen hesap: ${res.summary.deletedProfiles}, Auth: ${res.summary.deletedAuthUsers}, RFID kartı: ${res.summary.deletedCards}, Atık işlemi: ${res.summary.deletedEvents})`
+      );
+      load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Veritabanı sıfırlanamadı.');
+    } finally {
+      setResettingDb(false);
     }
   };
 
@@ -415,6 +458,91 @@ export const AdminReportsSettings: React.FC = () => {
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      {/* Veritabanı Sıfırlama */}
+      <section className="bg-white border border-[#D95757]/40 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-base font-bold text-[#8F2424] flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-[#D95757]" /> Veritabanını Sıfırla (Tüm Bilgileri Sil)
+            </h2>
+            <p className="text-xs text-[#718277] mt-1 max-w-2xl leading-relaxed">
+              Tüm kayıtlı öğrenci hesaplarını, Supabase Auth kullanıcılarını, RFID kart eşleşmelerini,
+              geri dönüşüm olaylarını, puan defteri hareketlerini, kazanılan rozetleri, görev ilerlemelerini,
+              ödül taleplerini ve denetim kayıtlarını kalıcı olarak siler.
+            </p>
+          </div>
+          {!resetPanelOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                setResetPanelOpen(true);
+                setResetConfirmText('');
+                setError(null);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#D95757] hover:bg-[#B83E3E] text-white text-xs font-semibold shrink-0 self-start sm:self-auto transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Veritabanındaki Tüm Bilgileri Sil
+            </button>
+          )}
+        </div>
+
+        {resetPanelOpen && (
+          <form
+            onSubmit={handleResetDatabase}
+            className="p-4 rounded-xl bg-[#D95757]/8 border border-[#D95757]/30 space-y-3"
+          >
+            <p className="text-xs font-semibold text-[#8F2424]">
+              Bu işlem geri alınamaz. Devam etmek için aşağıdaki kutuya büyük harflerle{' '}
+              <span className="font-mono-tabular underline">SIFIRLA</span> yazın.
+            </p>
+
+            <label className="flex items-start gap-2.5 text-xs text-[#19372A] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={deleteCatalogAndClasses}
+                onChange={(e) => setDeleteCatalogAndClasses(e.target.checked)}
+                className="mt-0.5 rounded border-[#DCE7DE] accent-[#D95757]"
+              />
+              <span>
+                Sınıfları, görev şablonlarını, rozet kurallarını, ödül kataloğunu ve karbon katsayılarını da sil
+                (işaretlenmezse öğrenci ve işlem verileri silinir, sınıflar korunur)
+              </span>
+            </label>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <input
+                type="text"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="SIFIRLA"
+                aria-label="Sıfırlama Onayı"
+                className="px-3 py-2 rounded-xl border border-[#D95757]/40 bg-white text-sm font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#D95757] sm:w-56"
+              />
+              <button
+                type="submit"
+                disabled={resettingDb || resetConfirmText.trim() !== 'SIFIRLA'}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#D95757] hover:bg-[#B83E3E] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {resettingDb ? 'Siliniyor...' : 'Kalıcı Olarak Sil'}
+              </button>
+              <button
+                type="button"
+                disabled={resettingDb}
+                onClick={() => {
+                  setResetPanelOpen(false);
+                  setResetConfirmText('');
+                }}
+                className="px-4 py-2 rounded-xl border border-[#DCE7DE] bg-white hover:bg-[#F5F8F5] text-[#19372A] text-xs font-semibold"
+              >
+                Vazgeç
+              </button>
+            </div>
+          </form>
         )}
       </section>
     </div>

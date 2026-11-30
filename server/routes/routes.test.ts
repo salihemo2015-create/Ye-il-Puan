@@ -193,5 +193,71 @@ test('Auth, RBAC, CSRF and full RFID-to-scan workflow enforce security boundarie
   assert.ok(diagJson.recentLogs.some((l) => l.operation === 'register' && l.success === true));
   assert.equal(diagText.includes('Password123!'), false);
   assert.equal(diagText.includes('DE11AA22'), false);
+
+  // 12. 2-step email + password login works immediately and rejects wrong email/password
+  const badLoginRes = await fetch(`${baseUrl}/api/auth/student-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'ELIF.TEST@OKUL.EDU.TR', password: 'WrongPassword!' }),
+  });
+  assert.equal(badLoginRes.status, 401);
+
+  const okLoginRes = await fetch(`${baseUrl}/api/auth/student-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'ELIF.TEST@OKUL.EDU.TR', password: 'Password123!' }),
+  });
+  assert.equal(okLoginRes.status, 200);
+  const okLoginJson = (await okLoginRes.json()) as { access_token: string; profile: { email: string } };
+  assert.equal(okLoginJson.profile.email, 'elif.test@okul.edu.tr');
+  assert.ok(okLoginJson.access_token);
+
+  // 13. Admin database reset endpoint enforces auth, CSRF, and SIFIRLA confirmation, then wipes student data
+  const unauthReset = await fetch(`${baseUrl}/api/admin/database/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'yesilpuan-app' },
+    body: JSON.stringify({ confirmText: 'SIFIRLA' }),
+  });
+  assert.equal(unauthReset.status, 401);
+
+  const badConfirmReset = await fetch(`${baseUrl}/api/admin/database/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-Requested-With': 'yesilpuan-app' },
+    body: JSON.stringify({ confirmText: 'yanlis' }),
+  });
+  assert.equal(badConfirmReset.status, 400);
+
+  const resetRes = await fetch(`${baseUrl}/api/admin/database/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-Requested-With': 'yesilpuan-app' },
+    body: JSON.stringify({ confirmText: 'SIFIRLA', deleteCatalogAndClasses: false }),
+  });
+  assert.equal(resetRes.status, 200);
+  const resetJson = (await resetRes.json()) as {
+    ok: boolean;
+    summary: { deletedProfiles: number; deletedCards: number };
+  };
+  assert.equal(resetJson.ok, true);
+  assert.equal(resetJson.summary.deletedProfiles, 1);
+  assert.equal(resetJson.summary.deletedCards, 1);
+
+  // After reset, old student token is invalid and same email/RFID can re-register cleanly
+  const afterResetDash = await fetch(`${baseUrl}/api/student/dashboard`, {
+    headers: { Authorization: `Bearer ${okLoginJson.access_token}` },
+  });
+  assert.equal(afterResetDash.status, 401);
+
+  const reRegRes = await fetch(`${baseUrl}/api/auth/student-register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Elif Demir',
+      email: 'elif.test@okul.edu.tr',
+      password: 'NewPassword123!',
+      classId: firstClassId,
+      uidRaw: 'DE11AA22',
+    }),
+  });
+  assert.equal(reRegRes.status, 201);
 });
 
