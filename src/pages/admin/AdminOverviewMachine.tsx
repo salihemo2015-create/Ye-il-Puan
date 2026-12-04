@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
   Camera,
   CheckCircle2,
   Cpu,
@@ -22,6 +21,8 @@ import {
   authorizeWemosServo,
   buildCameraEndpointUrl,
   captureFrameFromDeneyap,
+  fetchDeneyapStatus,
+  fetchSingleCameraBlob,
   fetchWemosDiagnostics,
   fetchWemosStatus,
   rejectWemosScan,
@@ -50,7 +51,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Local Hardware Connection State (Never auto-starts on page load)
+  // Yerel donanım izleme ve anlık yenileme durumları
   const [pollingActive, setPollingActive] = useState(false);
   const [wemosReachable, setWemosReachable] = useState<'idle' | 'ok' | 'error'>('idle');
   const [wemosStatus, setWemosStatus] = useState<WemosStatusResponse | null>(null);
@@ -59,15 +60,25 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
 
   const [cameraState, setCameraState] = useState<{
     reachable: boolean;
+    cameraReady: boolean;
     verified: boolean;
     message: string;
   }>({
     reachable: false,
+    cameraReady: false,
     verified: false,
     message: 'Henüz doğrulanmadı (Yerel cihazlara bağlan ile test edin)',
   });
 
-  // Active Scan Pipeline Visual State
+  // Canlı kamera önizleme ve anlık kare yenileme
+  const [livePreviewActive, setLivePreviewActive] = useState(false);
+  const [livePreviewUrl, setLivePreviewUrl] = useState<string | null>(null);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [lastFrameTime, setLastFrameTime] = useState<string | null>(null);
+  const [cameraPreviewError, setCameraPreviewError] = useState<string | null>(null);
+  const [streamNonce, setStreamNonce] = useState<number>(() => Date.now());
+
+  // Aktif Tarama İşlem Akışı
   const [stage, setStage] = useState<PipelineStage>('idle');
   const [stageNote, setStageNote] = useState<string>('Bekleniyor — Kart okutulduğunda akış başlar.');
   const [lastUidMasked, setLastUidMasked] = useState<string>('—');
@@ -82,16 +93,36 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
     authorized: boolean;
   } | null>(null);
 
-  // Manual image test (Gemini endpoint verification without hardware)
+  // Manuel fotoğraf testi (donanım olmadan Gemini doğrulama)
   const [manualTestBusy, setManualTestBusy] = useState(false);
   const [manualTestResult, setManualTestResult] = useState<string | null>(null);
 
   const busyRef = useRef(false);
+  const manualBusyRef = useRef(false);
   const processedScansRef = useRef<Set<string>>(new Set());
   const streamImgRef = useRef<HTMLImageElement | null>(null);
+  const liveObjectUrlRef = useRef<string | null>(null);
+  const stageHoldUntilRef = useRef<number>(0);
 
-  const loadServerData = () => {
-    setError(null);
+  const revokeLiveObjectUrl = () => {
+    if (liveObjectUrlRef.current) {
+      URL.revokeObjectURL(liveObjectUrlRef.current);
+      liveObjectUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    manualBusyRef.current = manualTestBusy;
+  }, [manualTestBusy]);
+
+  useEffect(() => {
+    return () => {
+      revokeLiveObjectUrl();
+    };
+  }, []);
+
+  const loadServerData = useCallback((silent = false) => {
+    if (!silent) setError(null);
     Promise.all([
       api.get<OverviewPayload>('/api/admin/overview'),
       api.get<{ config: DeviceConfig }>('/api/admin/device-config'),
@@ -100,42 +131,212 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
         setOverview(ov);
         setConfig(cfg.config);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Yönetici verileri yüklenemedi.'))
-      .finally(() => setLoading(false));
-  };
+      .catch((err) => {
+        if (!silent) {
+          setError(err instanceof ApiError ? err.message : 'Yönetici verileri yüklenemedi.');
+        }
+      })
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
+  }, []);
 
   useEffect(() => {
-    loadServerData();
-  }, []);
+    loadServerData(false);
+  }, [loadServerData]);
+
+  const executeScanPipeline = useCallback(
+    async (st: WemosStatusResponse, cfg: DeviceConfig) => {
+      setCapturedPreviewUrl(null);
+      setLastClassification(null);
+
+      try {
+        // 1. RFID Eşleşme
+        setStage('rfid');
+        setStageNote(`RFID kart (${st.uid || 'okunan'}) sunucu üzerinden doğrulanıyor...`);
+        let resolved: {
+          matched: boolean;
+          userId?: string;
+          fullName?: string;
+          className?: string;
+          uidMasked: string;
+          reason?: string;
+        };
+        try {
+          resolved = await api.post('/api/admin/scans/resolve', {
+            scanId: st.scanId,
+            uid: st.uid,
+          });
+        } catch (err) {
+          const reason = err instanceof ApiError ? err.message : 'Kart onaylı değil';
+          setLastUidMasked('••••');
+          setLastMatchName(reason);
+          setStage('error');
+          setStageNote(`Reddedildi: ${reason}`);
+          stageHoldUntilRef.current = Date.now() + 5000;
+          await rejectWemosScan(cfg.wemos_ip, st.scanId, 'unregistered_card').catch(() => undefined);
+          return;
+        }
+
+        setLastUidMasked(resolved.uidMasked);
+        setLastMatchName(`${resolved.fullName} (${resolved.className})`);
+
+        // 2. Kamera bekleme (Wemos waitingElapsedMs değerini dikkate al) & fotoğraf çekme
+        setStage('camera');
+        const delayMs = cfg.camera_delay_ms || 3000;
+        const remainingMs = Math.max(0, delayMs - (st.waitingElapsedMs || 0));
+        setStageNote(
+          remainingMs > 0
+            ? `Kart eşleşti (${resolved.fullName}). Kamera için ${(remainingMs / 1000).toFixed(1)} sn bekleniyor...`
+            : `Kart eşleşti (${resolved.fullName}). Deneyap Kameradan kare alınıyor...`
+        );
+        if (remainingMs > 0) {
+          await new Promise((r) => window.setTimeout(r, remainingMs));
+        }
+
+        const frame = await captureFrameFromDeneyap({
+          cameraIp: cfg.camera_ip,
+          mode: cfg.camera_mode,
+          capturePath: cfg.camera_capture_path,
+          streamImgEl: streamImgRef.current,
+        });
+        setCapturedPreviewUrl(frame.dataUrl);
+        setLastFrameTime(
+          new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        );
+        setCameraPreviewError(null);
+        setCameraState((prev) => ({
+          ...prev,
+          reachable: true,
+          cameraReady: true,
+          verified: true,
+          message: `Son tarama karesi alındı (${(frame.sizeBytes / 1024).toFixed(1)} KB)`,
+        }));
+
+        // 3. Gemini Sınıflandırma
+        setStage('gemini');
+        setStageNote('Görüntü sunucuda Gemini ile sınıflandırılıyor...');
+        const cls = await api.post<{
+          ok: boolean;
+          material: string;
+          confidence: number;
+          reason: string;
+          authorized: boolean;
+          servoGpio: number | null;
+          rejectionReason: string | null;
+        }>('/api/admin/scans/classify', {
+          scanId: st.scanId,
+          imageBase64: frame.base64,
+          mimeType: frame.mimeType,
+        });
+
+        setLastClassification({
+          material: cls.material,
+          confidence: cls.confidence,
+          reason: cls.reason,
+          servoGpio: cls.servoGpio,
+          authorized: cls.authorized,
+        });
+
+        // 4. Karar
+        setStage('decision');
+        if (!cls.authorized || !['pet', 'glass', 'metal'].includes(cls.material)) {
+          const rejMsg = cls.rejectionReason || 'Atık uygun değil';
+          setStage('error');
+          setStageNote(`Reddedildi: ${rejMsg}`);
+          stageHoldUntilRef.current = Date.now() + 5000;
+          await rejectWemosScan(cfg.wemos_ip, st.scanId, 'rejected_material').catch(() => undefined);
+          return;
+        }
+
+        // 5. İlgili Servo Açma
+        setStage('servo');
+        setStageNote(
+          `GPIO${cls.servoGpio} (${materialLabel(cls.material as MaterialType)}) PWM komutu gönderiliyor...`
+        );
+        const servoRes = await authorizeWemosServo(
+          cfg.wemos_ip,
+          st.scanId,
+          cls.material as MaterialType,
+          {
+            openAngle: cfg.servo_open_angle,
+            closedAngle: cfg.servo_closed_angle,
+            openMs: cfg.servo_open_ms,
+          }
+        );
+
+        // 6. Veritabanı ve Puan Yazma (yalnızca Wemos 200 OK sonrası)
+        setStage('database');
+        setStageNote('Puan defteri, görevler ve rozetler güncelleniyor...');
+        const completion = await api.post<{ pointsAwarded: number; newBalance: number }>(
+          '/api/admin/scans/complete',
+          {
+            scanId: st.scanId,
+            userId: resolved.userId,
+            material: cls.material,
+            confidence: cls.confidence,
+            verificationNote: servoRes.note || 'PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli',
+          }
+        );
+
+        setStageNote(
+          `Tamamlandı! ${resolved.fullName} +${completion.pointsAwarded} puan kazandı (GPIO${servoRes.servoGpio} PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli).`
+        );
+        stageHoldUntilRef.current = Date.now() + 5000;
+        loadServerData(true);
+
+        // Gizlilik: tarama karesini kısa süre sonra bellekten temizle
+        window.setTimeout(() => setCapturedPreviewUrl(null), 12000);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Bilinmeyen hata';
+        setStage('error');
+        setStageNote(`İşlem hatası (puan yazılmadı): ${msg}`);
+        stageHoldUntilRef.current = Date.now() + 5000;
+        await rejectWemosScan(cfg.wemos_ip, st.scanId, 'camera_or_gemini_error').catch(() => undefined);
+      }
+    },
+    [loadServerData]
+  );
 
   const handleConnectLocalHardware = async () => {
     if (!config) return;
     setWemosError(null);
+    setCameraPreviewError(null);
 
-    if (!config.wemos_ip.trim()) {
+    const hasWemos = Boolean(config.wemos_ip.trim());
+    const hasCamera = Boolean(config.camera_ip.trim());
+
+    if (!hasWemos && !hasCamera) {
       setWemosReachable('error');
-      setWemosError('Önce Donanım / Kamera Ayarları sekmesinden Wemos IP adresini kaydedin.');
+      setWemosError('Önce Donanım / Kamera Ayarları sekmesinden Wemos ve Deneyap Kamera IP adreslerini kaydedin.');
       return;
     }
 
-    try {
-      const [status, diag] = await Promise.all([
-        fetchWemosStatus(config.wemos_ip),
-        fetchWemosDiagnostics(config.wemos_ip).catch(() => null),
-      ]);
-      setWemosReachable('ok');
-      setWemosStatus(status);
-      if (diag) setWemosDiagnostics(diag);
-      setPollingActive(true);
-      setStage('idle');
-      setStageNote('Wemos D1 R32 bağlantısı aktif. Kart okutulması bekleniyor.');
-    } catch (err) {
-      setWemosReachable('error');
-      setPollingActive(false);
-      setWemosError(err instanceof Error ? err.message : 'Wemos cihazına bağlanılamadı.');
+    let wemosConnected = false;
+    if (hasWemos) {
+      try {
+        const [status, diag] = await Promise.all([
+          fetchWemosStatus(config.wemos_ip),
+          fetchWemosDiagnostics(config.wemos_ip).catch(() => null),
+        ]);
+        wemosConnected = true;
+        setWemosReachable('ok');
+        setWemosStatus(status);
+        if (diag) setWemosDiagnostics(diag);
+        setStage('idle');
+        setStageNote(
+          status.state === 'box_full'
+            ? 'KUTU DOLU — IR sensörü engel algıladı, kapak kilitli.'
+            : 'Wemos D1 R32 bağlantısı aktif. Kart okutulması bekleniyor.'
+        );
+      } catch (err) {
+        setWemosReachable('error');
+        setWemosError(err instanceof Error ? err.message : 'Wemos cihazına bağlanılamadı.');
+      }
     }
 
-    if (config.camera_ip.trim()) {
+    let camReachable = false;
+    if (hasCamera) {
       const camRes = await testDeneyapCamera({
         cameraIp: config.camera_ip,
         mode: config.camera_mode,
@@ -143,177 +344,264 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
         capturePath: config.camera_capture_path,
         streamPath: config.camera_stream_path,
       });
+      camReachable = camRes.reachable;
       setCameraState({
         reachable: camRes.reachable,
+        cameraReady: camRes.cameraReady,
         verified: camRes.imageEndpointVerified,
         message: camRes.statusMessage,
       });
       if (camRes.previewDataUrl) {
-        setCapturedPreviewUrl(camRes.previewDataUrl);
+        setCapturedPreviewUrl(null);
+        setLivePreviewUrl(camRes.previewDataUrl);
+        setLastFrameTime(
+          new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        );
       }
+      if (config.camera_mode === 'mjpeg_stream') {
+        setStreamNonce(Date.now());
+      }
+      if (config.camera_mode === 'jpeg_endpoint' && (camRes.reachable || camRes.imageEndpointVerified)) {
+        setLivePreviewActive(true);
+      }
+    }
+
+    if (wemosConnected || camReachable) {
+      setPollingActive(true);
+    } else {
+      setPollingActive(false);
     }
   };
 
   const handleDisconnect = () => {
     setPollingActive(false);
+    setLivePreviewActive(false);
+    revokeLiveObjectUrl();
+    setLivePreviewUrl(null);
     setStage('idle');
     setStageNote('Yerel cihaz izleme durduruldu.');
   };
 
-  // Controlled polling loop when admin explicitly started it
-  useEffect(() => {
-    if (!pollingActive || !config?.wemos_ip) return;
-
-    let cancelled = false;
-    const intervalMs = Math.max(1000, Math.min(3000, config.poll_interval_ms || 1250));
-
-    const runPoll = async () => {
-      if (cancelled || busyRef.current) return;
-      try {
-        const st = await fetchWemosStatus(config.wemos_ip);
-        if (cancelled) return;
-        setWemosReachable('ok');
-        setWemosStatus(st);
-        setWemosError(null);
-
-        if (st.state === 'waiting' && st.scanId && !processedScansRef.current.has(st.scanId)) {
-          busyRef.current = true;
-          processedScansRef.current.add(st.scanId);
-          setLastScanId(st.scanId);
-          await executeScanPipeline(st, config);
-          busyRef.current = false;
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setWemosReachable('error');
-          setWemosError(err instanceof Error ? err.message : 'Bağlantı kesildi.');
-        }
-        busyRef.current = false;
-      }
-    };
-
-    const timer = window.setInterval(runPoll, intervalMs);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [pollingActive, config]);
-
-  const executeScanPipeline = async (st: WemosStatusResponse, cfg: DeviceConfig) => {
-    setCapturedPreviewUrl(null);
-    setLastClassification(null);
-
+  const handleCaptureSingleFrame = async () => {
+    if (!config?.camera_ip.trim()) {
+      setCameraPreviewError('Önce Donanım / Kamera Ayarları sekmesinden kamera IP adresini girin.');
+      return;
+    }
+    if (config.camera_mode === 'mjpeg_stream') {
+      setStreamNonce(Date.now());
+      setCameraPreviewError(null);
+      return;
+    }
+    setSnapshotBusy(true);
+    setCameraPreviewError(null);
     try {
-      // 1. RFID Eşleşme
-      setStage('rfid');
-      setStageNote('RFID kart sunucu üzerinden doğrulanıyor...');
-      let resolved: { matched: boolean; userId?: string; fullName?: string; className?: string; uidMasked: string; reason?: string };
-      try {
-        resolved = await api.post('/api/admin/scans/resolve', {
-          scanId: st.scanId,
-          uid: st.uid,
-        });
-      } catch (err) {
-        const reason = err instanceof ApiError ? err.message : 'Kart onaylı değil';
-        setLastUidMasked('••••');
-        setLastMatchName(reason);
-        setStage('error');
-        setStageNote(`Reddedildi: ${reason}`);
-        await rejectWemosScan(cfg.wemos_ip, st.scanId, 'KART ONAYSIZ').catch(() => undefined);
-        return;
-      }
-
-      setLastUidMasked(resolved.uidMasked);
-      setLastMatchName(`${resolved.fullName} (${resolved.className})`);
-
-      // 2. Kamera bekleme & fotoğraf çekme
-      setStage('camera');
-      const delayMs = cfg.camera_delay_ms || 3000;
-      setStageNote(`Kart eşleşti (${resolved.fullName}). Kamera için ${(delayMs / 1000).toFixed(1)} sn bekleniyor...`);
-      await new Promise((r) => setTimeout(r, delayMs));
-
-      const frame = await captureFrameFromDeneyap({
-        cameraIp: cfg.camera_ip,
-        mode: cfg.camera_mode,
-        capturePath: cfg.camera_capture_path,
-        streamImgEl: streamImgRef.current,
-      });
-      setCapturedPreviewUrl(frame.dataUrl);
-
-      // 3. Gemini Sınıflandırma
-      setStage('gemini');
-      setStageNote('Görüntü sunucuda Gemini ile sınıflandırılıyor...');
-      const cls = await api.post<{
-        ok: boolean;
-        material: string;
-        confidence: number;
-        reason: string;
-        authorized: boolean;
-        servoGpio: number | null;
-        rejectionReason: string | null;
-      }>('/api/admin/scans/classify', {
-        scanId: st.scanId,
-        imageBase64: frame.base64,
-        mimeType: frame.mimeType,
-      });
-
-      setLastClassification({
-        material: cls.material,
-        confidence: cls.confidence,
-        reason: cls.reason,
-        servoGpio: cls.servoGpio,
-        authorized: cls.authorized,
-      });
-
-      // 4. Karar
-      setStage('decision');
-      if (!cls.authorized || !['pet', 'glass', 'metal'].includes(cls.material)) {
-        const rejMsg = cls.rejectionReason || 'Atık uygun değil';
-        setStage('error');
-        setStageNote(`Reddedildi: ${rejMsg}`);
-        await rejectWemosScan(cfg.wemos_ip, st.scanId, 'UYGUN DEGIL').catch(() => undefined);
-        return;
-      }
-
-      // 5. İlgili Servo Açma
-      setStage('servo');
-      setStageNote(`GPIO${cls.servoGpio} (${materialLabel(cls.material as MaterialType)}) PWM komutu gönderiliyor...`);
-      const servoRes = await authorizeWemosServo(
-        cfg.wemos_ip,
-        st.scanId,
-        cls.material as MaterialType,
-        {
-          openAngle: cfg.servo_open_angle,
-          closedAngle: cfg.servo_closed_angle,
-          openMs: cfg.servo_open_ms,
-        }
+      const { blob } = await fetchSingleCameraBlob(
+        config.camera_ip,
+        config.camera_capture_path || '/capture',
+        12000
       );
-
-      // 6. Veritabanı ve Puan Yazma (yalnızca Wemos 200 OK sonrası)
-      setStage('database');
-      setStageNote('Puan defteri, görevler ve rozetler güncelleniyor...');
-      const completion = await api.post<{ pointsAwarded: number; newBalance: number }>('/api/admin/scans/complete', {
-        scanId: st.scanId,
-        userId: resolved.userId,
-        material: cls.material,
-        confidence: cls.confidence,
-        verificationNote: servoRes.note || 'PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli',
-      });
-
-      setStageNote(
-        `Tamamlandı! ${resolved.fullName} +${completion.pointsAwarded} puan kazandı (GPIO${servoRes.servoGpio} PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli).`
+      const nextUrl = URL.createObjectURL(blob);
+      revokeLiveObjectUrl();
+      liveObjectUrlRef.current = nextUrl;
+      setCapturedPreviewUrl(null);
+      setLivePreviewUrl(nextUrl);
+      setLastFrameTime(
+        new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
-      loadServerData();
-
-      // Gizlilik: önizleme görüntüsünü kısa süre sonra bellekten temizle
-      window.setTimeout(() => setCapturedPreviewUrl(null), 15000);
+      setCameraState((prev) => ({
+        ...prev,
+        reachable: true,
+        cameraReady: true,
+        verified: true,
+        message: `Anlık kare alındı (${(blob.size / 1024).toFixed(1)} KB)`,
+      }));
     } catch (err) {
-      setStage('error');
-      setStageNote(
-        `İşlem hatası (puan yazılmadı): ${err instanceof Error ? err.message : 'Bilinmeyen hata'}`
-      );
+      const msg = err instanceof Error ? err.message : 'Kameradan anlık kare alınamadı.';
+      setCameraPreviewError(msg);
+      setCameraState((prev) => ({ ...prev, verified: false, message: msg }));
+    } finally {
+      setSnapshotBusy(false);
     }
   };
+
+  // Ardışık (çakışmasız) Wemos durum yoklama döngüsü
+  useEffect(() => {
+    if (!pollingActive || !config?.wemos_ip.trim()) return;
+
+    let cancelled = false;
+    let timerId: number | null = null;
+    const intervalMs = Math.max(900, Math.min(3500, config.poll_interval_ms || 1400));
+
+    const runPoll = async () => {
+      if (cancelled) return;
+      if (!busyRef.current) {
+        try {
+          const st = await fetchWemosStatus(config.wemos_ip);
+          if (cancelled) return;
+          setWemosReachable('ok');
+          setWemosStatus(st);
+
+          if (st.state === 'box_full') {
+            setWemosError('KUTU DOLU — IR sensörü engel algıladı, kapak güvenlik nedeniyle kilitli.');
+          } else {
+            setWemosError(null);
+          }
+
+          if (st.state === 'waiting' && st.scanId && !processedScansRef.current.has(st.scanId)) {
+            busyRef.current = true;
+            processedScansRef.current.add(st.scanId);
+            if (processedScansRef.current.size > 150) {
+              const oldest = processedScansRef.current.values().next().value;
+              if (oldest) processedScansRef.current.delete(oldest);
+            }
+            setLastScanId(st.scanId);
+            try {
+              await executeScanPipeline(st, config);
+            } finally {
+              busyRef.current = false;
+            }
+          } else if (st.state === 'open') {
+            setStage('servo');
+            setStageNote('Kapak açık — 5 saniyelik atık bırakma süresi devam ediyor.');
+          } else if (st.state === 'closing') {
+            setStage('servo');
+            setStageNote('Kapak kapanıyor — servo başlangıç açısına dönüyor.');
+          } else if (st.state === 'ready' && Date.now() > stageHoldUntilRef.current) {
+            setStage((prev) => {
+              if (prev !== 'idle') {
+                setStageNote('Sistem hazır — RFID kartı bekleniyor.');
+              }
+              return 'idle';
+            });
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setWemosReachable('error');
+            setWemosError(err instanceof Error ? err.message : 'Wemos bağlantısı kesildi.');
+          }
+        }
+      }
+
+      if (!cancelled) {
+        timerId = window.setTimeout(runPoll, intervalMs);
+      }
+    };
+
+    timerId = window.setTimeout(runPoll, 250);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [pollingActive, config, executeScanPipeline]);
+
+  // Periyodik Donanım Sağlık Raporu (/diagnostics + Deneyap /status) ve Sunucu Özet Yenileme (9 sn)
+  useEffect(() => {
+    if (!pollingActive || !config) return;
+
+    let cancelled = false;
+    const runHealthCheck = async () => {
+      if (cancelled || busyRef.current) return;
+
+      if (config.wemos_ip.trim()) {
+        fetchWemosDiagnostics(config.wemos_ip)
+          .then((diag) => {
+            if (!cancelled) setWemosDiagnostics(diag);
+          })
+          .catch(() => undefined);
+      }
+
+      if (config.camera_ip.trim()) {
+        fetchDeneyapStatus(config.camera_ip, config.camera_status_path)
+          .then((camStatus) => {
+            if (!cancelled) {
+              setCameraState((prev) => ({
+                reachable: camStatus.wifiConnected,
+                cameraReady: camStatus.cameraReady,
+                verified: prev.verified || camStatus.cameraReady,
+                message: camStatus.detail,
+              }));
+            }
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              setCameraState((prev) => ({
+                ...prev,
+                reachable: false,
+                cameraReady: false,
+                message: err instanceof Error ? err.message : 'Deneyap /status erişilemiyor.',
+              }));
+            }
+          });
+      }
+
+      loadServerData(true);
+    };
+
+    const healthTimer = window.setInterval(runHealthCheck, 9000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(healthTimer);
+    };
+  }, [pollingActive, config, loadServerData]);
+
+  // Canlı JPEG Kamera Yenileme Döngüsü (tarama sırasında otomatik duraklar, ESP32'yi kilitlemez)
+  useEffect(() => {
+    if (
+      !livePreviewActive ||
+      !config?.camera_ip.trim() ||
+      config.camera_mode !== 'jpeg_endpoint'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const refreshFrame = async () => {
+      if (cancelled) return;
+      if (busyRef.current || manualBusyRef.current) {
+        timerId = window.setTimeout(refreshFrame, 800);
+        return;
+      }
+
+      try {
+        const { blob } = await fetchSingleCameraBlob(
+          config.camera_ip,
+          config.camera_capture_path || '/capture',
+          9000
+        );
+        if (cancelled) return;
+        const nextUrl = URL.createObjectURL(blob);
+        revokeLiveObjectUrl();
+        liveObjectUrlRef.current = nextUrl;
+        setLivePreviewUrl(nextUrl);
+        setCameraPreviewError(null);
+        setLastFrameTime(
+          new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        );
+        setCameraState((prev) => ({
+          ...prev,
+          reachable: true,
+          cameraReady: true,
+          verified: true,
+        }));
+      } catch (err) {
+        if (!cancelled) {
+          setCameraPreviewError(err instanceof Error ? err.message : 'Anlık kare yenilenemedi.');
+        }
+      } finally {
+        if (!cancelled) {
+          timerId = window.setTimeout(refreshFrame, 1200);
+        }
+      }
+    };
+
+    void refreshFrame();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [livePreviewActive, config?.camera_ip, config?.camera_mode, config?.camera_capture_path]);
 
   const handleManualClassifyFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -363,7 +651,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
   };
 
   if (loading) return <LoadingSkeleton rows={4} />;
-  if (error && !overview) return <ErrorBanner message={error} onRetry={loadServerData} />;
+  if (error && !overview) return <ErrorBanner message={error} onRetry={() => loadServerData(false)} />;
   if (!overview || !config) return null;
 
   const distData = [
@@ -382,6 +670,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
   ];
 
   const activeServoGpio = lastClassification?.authorized ? lastClassification.servoGpio : null;
+  const activePreviewSrc = capturedPreviewUrl || livePreviewUrl;
 
   return (
     <div className="space-y-6 animate-page-enter">
@@ -425,7 +714,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
           </button>
           <button
             type="button"
-            onClick={loadServerData}
+            onClick={() => loadServerData(false)}
             aria-label="Verileri yenile"
             className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
           >
@@ -443,24 +732,41 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
           <div className="min-w-0">
             <div className="text-xs font-semibold text-[#718277]">Wemos D1 R32 (ESP32)</div>
             <div className="font-display font-bold text-sm text-[#19372A] mt-0.5">
-              {wemosReachable === 'ok' ? 'Erişilebilir (Canlı)' : wemosReachable === 'error' ? 'Erişilemiyor' : 'Bağlantı Başlatılmadı'}
+              {wemosReachable === 'ok'
+                ? wemosStatus?.state === 'box_full'
+                  ? 'Bağlı (Kutu Dolu / Engel)'
+                  : 'Erişilebilir (Canlı)'
+                : wemosReachable === 'error'
+                  ? 'Erişilemiyor'
+                  : 'Bağlantı Başlatılmadı'}
             </div>
             <div className="text-xs text-[#718277] mt-1 font-mono-tabular truncate">
-              {config.wemos_ip || 'IP tanımlanmadı'} {wemosStatus ? `· RSSI ${wemosStatus.rssi} dBm` : ''}
+              {wemosStatus?.ip || config.wemos_ip || 'IP tanımlanmadı'}
+              {wemosStatus?.rssi !== null && wemosStatus?.rssi !== undefined ? ` · RSSI ${wemosStatus.rssi} dBm` : ''}
             </div>
           </div>
         </div>
 
         <div className="bg-white border border-[#DCE7DE] rounded-2xl p-4 flex items-start gap-3">
-          <Camera className={`w-5 h-5 shrink-0 mt-0.5 ${cameraState.verified ? 'text-[#29B56F]' : 'text-[#E9A23B]'}`} />
+          <Camera
+            className={`w-5 h-5 shrink-0 mt-0.5 ${
+              cameraState.verified || cameraState.cameraReady
+                ? 'text-[#29B56F]'
+                : cameraState.reachable
+                  ? 'text-[#E9A23B]'
+                  : 'text-[#718277]'
+            }`}
+          />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-[#718277]">Deneyap Kart 1A Kamera</div>
             <div className="font-display font-bold text-sm text-[#19372A] mt-0.5">
               {cameraState.verified
                 ? 'Görüntü Alınıyor'
-                : cameraState.reachable
-                  ? 'IP Erişilebilir · Endpoint Doğrulanmadı'
-                  : 'Doğrulanmadı'}
+                : cameraState.cameraReady
+                  ? 'Kamera Hazır'
+                  : cameraState.reachable
+                    ? 'Wi-Fi Bağlı · Kamera Kontrol Ediliyor'
+                    : 'Doğrulanmadı'}
             </div>
             <div className="text-xs text-[#718277] mt-1">{cameraState.message}</div>
           </div>
@@ -560,22 +866,51 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
         {/* Kamera Önizleme ve Gemini Fotoğraf Testi */}
         <div className="lg:col-span-5 bg-white border border-[#DCE7DE] rounded-2xl p-5 flex flex-col justify-between space-y-4">
           <div>
-            <h2 className="font-display text-base font-bold text-[#19372A] mb-2">
-              Kamera Önizleme Katmanı
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h2 className="font-display text-base font-bold text-[#19372A]">
+                Kamera Önizleme Katmanı
+              </h2>
+              <div className="flex items-center gap-1.5">
+                {config.camera_mode === 'jpeg_endpoint' && config.camera_ip.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setLivePreviewActive((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                      livePreviewActive
+                        ? 'bg-[#178653] text-white border-[#178653]'
+                        : 'bg-[#F5F8F5] text-[#19372A] border-[#DCE7DE] hover:bg-[#E8F5EC]'
+                    }`}
+                  >
+                    {livePreviewActive ? 'Canlı Yenileme: Açık' : 'Canlı Yenile'}
+                  </button>
+                )}
+                {config.camera_ip.trim() && (
+                  <button
+                    type="button"
+                    onClick={handleCaptureSingleFrame}
+                    disabled={snapshotBusy}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8F5EC] hover:bg-[#DCE7DE] text-[#123E2C] text-[11px] font-semibold disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${snapshotBusy ? 'animate-spin' : ''}`} />
+                    {snapshotBusy ? 'Alınıyor...' : 'Anlık Kare Al'}
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="aspect-video w-full rounded-xl bg-[#123E2C]/5 border border-[#DCE7DE] overflow-hidden flex items-center justify-center relative">
-              {capturedPreviewUrl ? (
+              {activePreviewSrc ? (
                 <img
-                  src={capturedPreviewUrl}
-                  alt="Kamera yakalama görüntüsü"
+                  src={activePreviewSrc}
+                  alt="Deneyap kamera görüntüsü"
                   className="w-full h-full object-contain"
                 />
-              ) : config.camera_mode === 'mjpeg_stream' && config.camera_ip ? (
+              ) : config.camera_mode === 'mjpeg_stream' && config.camera_ip.trim() ? (
                 <img
+                  key={streamNonce}
                   ref={streamImgRef}
-                  src={buildCameraEndpointUrl(config.camera_ip, config.camera_stream_path)}
+                  src={`${buildCameraEndpointUrl(config.camera_ip, config.camera_stream_path)}?_=${streamNonce}`}
                   alt="Canlı Deneyap MJPEG akışı"
-                  crossOrigin="anonymous"
                   className="w-full h-full object-contain"
                 />
               ) : (
@@ -584,7 +919,15 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
                   Gerçek kamera karesi yakalandığında burada gösterilir.
                 </div>
               )}
+              {lastFrameTime && (
+                <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-[#123E2C]/80 text-white text-[10px] font-mono-tabular">
+                  Son kare: {lastFrameTime}
+                </span>
+              )}
             </div>
+            {cameraPreviewError && (
+              <p className="text-[11px] text-[#D95757] mt-1.5">{cameraPreviewError}</p>
+            )}
           </div>
 
           <div className="pt-3 border-t border-[#DCE7DE] space-y-2">
@@ -655,21 +998,35 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
               <div className="font-semibold">MFRC522 RFID (SPI)</div>
               <div className="text-[#718277] mt-0.5 font-mono-tabular">
                 {wemosDiagnostics
-                  ? `VersionReg: ${wemosDiagnostics.rfid.versionReg} (${wemosDiagnostics.rfid.ok ? 'OK' : 'Hata'})`
+                  ? `Sürüm: ${wemosDiagnostics.rfid.version} (${wemosDiagnostics.rfid.ok ? 'OK' : 'Kontrol'})`
                   : 'Bağlantı bekleniyor'}
               </div>
+              {wemosDiagnostics?.rfid.detail && (
+                <div className="text-[11px] text-[#718277] mt-0.5">{wemosDiagnostics.rfid.detail}</div>
+              )}
             </div>
             <div className="p-3 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE]">
               <div className="font-semibold">LCD I2C (GPIO 21/22)</div>
               <div className="text-[#718277] mt-0.5">
-                {wemosDiagnostics ? (wemosDiagnostics.lcd.i2cAck ? 'I2C ACK alındı' : 'Yanıt yok') : 'Bağlantı bekleniyor'}
+                {wemosDiagnostics
+                  ? wemosDiagnostics.lcd.ok
+                    ? `Hazır (${wemosDiagnostics.lcd.address})`
+                    : 'Yanıt yok'
+                  : 'Bağlantı bekleniyor'}
               </div>
+              {wemosDiagnostics?.lcd.detail && (
+                <div className="text-[11px] text-[#718277] mt-0.5">{wemosDiagnostics.lcd.detail}</div>
+              )}
             </div>
             <div className="p-3 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE]">
               <div className="font-semibold">IR Sensör (GPIO 14)</div>
               <div className="text-[#718277] mt-0.5 font-mono-tabular">
                 {wemosDiagnostics
-                  ? `Ham: ${wemosDiagnostics.ir.raw} (${wemosDiagnostics.ir.blocked ? 'ENGEL VAR' : 'Açık'})`
+                  ? `Ham: ${String(wemosDiagnostics.ir.rawLevel)}${
+                      wemosDiagnostics.ir.detectedVotes !== null && wemosDiagnostics.ir.sampleCount !== null
+                        ? ` · ${wemosDiagnostics.ir.detectedVotes}/${wemosDiagnostics.ir.sampleCount}`
+                        : ''
+                    } (${wemosDiagnostics.ir.objectDetected ? 'ENGEL VAR' : 'Açık'})`
                   : 'Bağlantı bekleniyor'}
               </div>
               <div className="text-[11px] text-[#E9A23B] mt-1">
@@ -684,7 +1041,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
                   : 'Bağlantı bekleniyor'}
               </div>
               <div className="text-[11px] text-[#718277] mt-1">
-                PWM kanalı hazır — mekanik hareket gözle kontrol edilmeli (verified: false)
+                {wemosDiagnostics?.servos.detail || 'PWM kanalı hazır — mekanik hareket gözle kontrol edilmeli (verified: false)'}
               </div>
             </div>
           </div>

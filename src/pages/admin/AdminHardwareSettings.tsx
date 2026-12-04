@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Camera, Cpu, Play, Save, Wifi } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Camera, Cpu, Play, RefreshCw, Save, Wifi } from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton } from '../../components/UiStates';
 import { api, ApiError } from '../../lib/api';
 import {
   buildCameraEndpointUrl,
+  fetchSingleCameraBlob,
   fetchWemosDiagnostics,
   testDeneyapCamera,
   type WemosDiagnosticsResponse,
@@ -23,6 +24,10 @@ export const AdminHardwareSettings: React.FC = () => {
   const [camTestMsg, setCamTestMsg] = useState<string | null>(null);
   const [camPreviewUrl, setCamPreviewUrl] = useState<string | null>(null);
   const [showMjpegModal, setShowMjpegModal] = useState(false);
+  const [livePreviewUrl, setLivePreviewUrl] = useState<string | null>(null);
+  const [livePreviewErr, setLivePreviewErr] = useState<string | null>(null);
+  const [streamNonce, setStreamNonce] = useState<number>(() => Date.now());
+  const liveObjectUrlRef = useRef<string | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -37,6 +42,64 @@ export const AdminHardwareSettings: React.FC = () => {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (liveObjectUrlRef.current) {
+        URL.revokeObjectURL(liveObjectUrlRef.current);
+        liveObjectUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  // Canlı JPEG Önizleme penceresi açıkken ardışık anlık kare yenileme
+  useEffect(() => {
+    if (!showMjpegModal || !config?.camera_ip.trim() || config.camera_mode !== 'jpeg_endpoint') {
+      if (liveObjectUrlRef.current) {
+        URL.revokeObjectURL(liveObjectUrlRef.current);
+        liveObjectUrlRef.current = null;
+      }
+      setLivePreviewUrl(null);
+      setLivePreviewErr(null);
+      return;
+    }
+
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const { blob } = await fetchSingleCameraBlob(
+          config.camera_ip,
+          config.camera_capture_path || '/capture',
+          9000
+        );
+        if (cancelled) return;
+        const nextUrl = URL.createObjectURL(blob);
+        if (liveObjectUrlRef.current) {
+          URL.revokeObjectURL(liveObjectUrlRef.current);
+        }
+        liveObjectUrlRef.current = nextUrl;
+        setLivePreviewUrl(nextUrl);
+        setLivePreviewErr(null);
+      } catch (err) {
+        if (!cancelled) {
+          setLivePreviewErr(err instanceof Error ? err.message : 'Kamera karesi yenilenemedi.');
+        }
+      } finally {
+        if (!cancelled) {
+          timerId = window.setTimeout(tick, 1200);
+        }
+      }
+    };
+
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [showMjpegModal, config?.camera_ip, config?.camera_mode, config?.camera_capture_path]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,10 +137,12 @@ export const AdminHardwareSettings: React.FC = () => {
     try {
       const diag = await fetchWemosDiagnostics(config.wemos_ip);
       setWemosDiag(diag);
+      const rssiPart = diag.wifi.rssi !== null ? `, RSSI ${diag.wifi.rssi} dBm` : '';
+      const ipPart = diag.wifi.ip || config.wemos_ip;
       setWemosTestMsg(
-        `Wemos erişilebilir (${diag.wifi.ip}, RSSI ${diag.wifi.rssi} dBm). RFID: ${
-          diag.rfid.ok ? 'Hazır' : 'Hata'
-        }, LCD: ${diag.lcd.i2cAck ? 'Hazır' : 'Yanıt yok'}.`
+        `Wemos erişilebilir (${ipPart}${rssiPart}). RFID: ${
+          diag.rfid.ok ? 'Hazır' : 'Kontrol Gerekli'
+        }, LCD: ${diag.lcd.ok ? 'Hazır' : 'Yanıt yok'}.`
       );
     } catch (err) {
       setWemosDiag(null);
@@ -88,7 +153,7 @@ export const AdminHardwareSettings: React.FC = () => {
   const handleTestCamera = async () => {
     if (!config) return;
     setCamPreviewUrl(null);
-    setCamTestMsg('Deneyap Kart 1A kamera endpoint’i test ediliyor...');
+    setCamTestMsg('Deneyap Kart 1A kamera (/status ve görüntü endpoint’i) test ediliyor...');
     const res = await testDeneyapCamera({
       cameraIp: config.camera_ip,
       mode: config.camera_mode,
@@ -99,6 +164,30 @@ export const AdminHardwareSettings: React.FC = () => {
     setCamTestMsg(res.statusMessage);
     if (res.previewDataUrl) {
       setCamPreviewUrl(res.previewDataUrl);
+    }
+  };
+
+  const handleManualRefreshPreview = async () => {
+    if (!config?.camera_ip.trim()) return;
+    if (config.camera_mode === 'mjpeg_stream') {
+      setStreamNonce(Date.now());
+      return;
+    }
+    try {
+      const { blob } = await fetchSingleCameraBlob(
+        config.camera_ip,
+        config.camera_capture_path || '/capture',
+        12000
+      );
+      const nextUrl = URL.createObjectURL(blob);
+      if (liveObjectUrlRef.current) {
+        URL.revokeObjectURL(liveObjectUrlRef.current);
+      }
+      liveObjectUrlRef.current = nextUrl;
+      setLivePreviewUrl(nextUrl);
+      setLivePreviewErr(null);
+    } catch (err) {
+      setLivePreviewErr(err instanceof Error ? err.message : 'Kare alınamadı.');
     }
   };
 
@@ -157,7 +246,7 @@ export const AdminHardwareSettings: React.FC = () => {
               <input
                 id="hw-wemos-ip"
                 type="text"
-                placeholder="192.168.1.50"
+                placeholder="192.168.1.119"
                 value={config.wemos_ip}
                 onChange={(e) => setConfig({ ...config, wemos_ip: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-[#DCE7DE] bg-[#F5F8F5] text-sm font-mono-tabular"
@@ -170,7 +259,7 @@ export const AdminHardwareSettings: React.FC = () => {
               <input
                 id="hw-cam-ip"
                 type="text"
-                placeholder="192.168.1.51"
+                placeholder="192.168.1.120"
                 value={config.camera_ip}
                 onChange={(e) => setConfig({ ...config, camera_ip: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-[#DCE7DE] bg-[#F5F8F5] text-sm font-mono-tabular"
@@ -222,7 +311,8 @@ export const AdminHardwareSettings: React.FC = () => {
           )}
           {wemosDiag && (
             <div className="text-xs font-mono-tabular text-[#718277]">
-              IR GPIO{wemosDiag.ir.gpio}: {wemosDiag.ir.raw} · Servo PWM: PET({wemosDiag.servos.pet.gpio}), Cam(
+              IR GPIO{wemosDiag.ir.gpio}: {String(wemosDiag.ir.rawLevel)} (
+              {wemosDiag.ir.objectDetected ? 'ENGEL VAR' : 'Açık'}) · Servo PWM: PET({wemosDiag.servos.pet.gpio}), Cam(
               {wemosDiag.servos.glass.gpio}), Metal({wemosDiag.servos.metal.gpio})
             </div>
           )}
@@ -302,10 +392,13 @@ export const AdminHardwareSettings: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setShowMjpegModal((v) => !v)}
+              onClick={() => {
+                setStreamNonce(Date.now());
+                setShowMjpegModal((v) => !v);
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DCE7DE] text-[#19372A] text-xs font-semibold"
             >
-              Önizlemeyi Aç
+              {showMjpegModal ? 'Önizlemeyi Kapat' : 'Canlı Önizlemeyi Aç'}
             </button>
           </div>
           {camTestMsg && (
@@ -321,29 +414,46 @@ export const AdminHardwareSettings: React.FC = () => {
             />
           )}
           {showMjpegModal && (
-            <div className="p-4 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE] space-y-2">
-              <div className="text-xs font-semibold text-[#19372A]">
-                Kamera Akış / Önizleme Adresi:{' '}
-                <span className="font-mono-tabular">
-                  {config.camera_ip
-                    ? buildCameraEndpointUrl(
-                        config.camera_ip,
-                        config.camera_mode === 'mjpeg_stream'
-                          ? config.camera_stream_path
-                          : config.camera_capture_path
-                      )
-                    : 'Kamera IP tanımlanmadı'}
-                </span>
+            <div className="p-4 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-[#19372A]">
+                  Canlı Kamera Önizleme Adresi:{' '}
+                  <span className="font-mono-tabular">
+                    {config.camera_ip
+                      ? buildCameraEndpointUrl(
+                          config.camera_ip,
+                          config.camera_mode === 'mjpeg_stream'
+                            ? config.camera_stream_path
+                            : config.camera_capture_path
+                        )
+                      : 'Kamera IP tanımlanmadı'}
+                  </span>
+                </div>
+                {config.camera_ip && (
+                  <button
+                    type="button"
+                    onClick={handleManualRefreshPreview}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#DCE7DE] text-[11px] font-semibold text-[#123E2C] hover:bg-[#E8F5EC]"
+                  >
+                    <RefreshCw className="w-3 h-3" /> Kareyi Yenile
+                  </button>
+                )}
               </div>
-              {config.camera_ip && (
+              {livePreviewErr && (
+                <p className="text-xs text-[#D95757]">{livePreviewErr}</p>
+              )}
+              {config.camera_ip && config.camera_mode === 'mjpeg_stream' && (
                 <img
-                  src={buildCameraEndpointUrl(
-                    config.camera_ip,
-                    config.camera_mode === 'mjpeg_stream'
-                      ? config.camera_stream_path
-                      : config.camera_capture_path
-                  )}
+                  key={streamNonce}
+                  src={`${buildCameraEndpointUrl(config.camera_ip, config.camera_stream_path)}?_=${streamNonce}`}
                   alt="Kamera önizleme akışı"
+                  className="max-h-60 rounded-xl border border-[#DCE7DE]"
+                />
+              )}
+              {config.camera_ip && config.camera_mode === 'jpeg_endpoint' && livePreviewUrl && (
+                <img
+                  src={livePreviewUrl}
+                  alt="Deneyap kamera canlı kare önizlemesi"
                   className="max-h-60 rounded-xl border border-[#DCE7DE]"
                 />
               )}

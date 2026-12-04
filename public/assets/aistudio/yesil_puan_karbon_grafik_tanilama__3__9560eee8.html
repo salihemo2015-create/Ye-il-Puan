@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b3024"><title>Yeşil Puan | Akıllı Atık ve Karbon Paneli</title>
+<style>
+:root{--bg:#eff5f0;--card:#fff;--ink:#15392b;--muted:#688073;--line:#dce8df;--green:#087c4b;--green2:#12a56a;--dark:#0b3024;--soft:#e8f6ec;--red:#b9362f;--amber:#99620b;--shadow:0 10px 28px rgba(18,65,42,.09);--r:18px}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0%,#dcefe2 0,transparent 30%),var(--bg);font-family:Inter,Segoe UI,Arial,sans-serif;color:var(--ink)}button,input,select{font:inherit}button{cursor:pointer}.top{background:linear-gradient(115deg,#092b20,#126143);color:white;padding:20px max(20px,calc((100vw - 1440px)/2));display:flex;align-items:center;justify-content:space-between;gap:16px}.brand{display:flex;gap:13px;align-items:center}.logo{width:48px;height:48px;border-radius:15px;background:#ffffff20;display:grid;place-items:center;font-size:26px}.brand h1{margin:0;font-size:22px;letter-spacing:.4px}.brand p{margin:4px 0 0;color:#cbe8d6;font-size:12px}.online-pill{display:flex;align-items:center;gap:9px;background:#ffffff15;border:1px solid #ffffff30;padding:10px 14px;border-radius:30px;font-size:12px;font-weight:800}.led{width:9px;height:9px;border-radius:50%;background:#ff685e}.led.on{background:#49ee91;box-shadow:0 0 0 5px #49ee9120}.wrap{max-width:1440px;margin:22px auto;padding:0 20px 45px}.nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:17px}.nav button{border:1px solid transparent;background:transparent;color:#567465;padding:11px 15px;border-radius:12px;font-weight:800}.nav button.active{background:white;border-color:var(--line);color:var(--green);box-shadow:var(--shadow)}.page{display:none}.page.active{display:block}.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--shadow);min-width:0}.head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.head h2,.card h2{font-size:18px;margin:0;color:#143c2b}.sub{font-size:12px;line-height:1.55;color:var(--muted);margin:5px 0 0}.btn{border:0;border-radius:11px;background:var(--green);color:#fff;padding:11px 15px;font-weight:800;box-shadow:0 4px 10px #087c4b20}.btn.secondary{background:#e8f4eb;color:#1b6342;box-shadow:none}.btn.outline{background:white;color:var(--green);border:1px solid #b9d7c3;box-shadow:none}.btn.danger{background:#fff0ee;color:#a2342e;box-shadow:none}.btn:disabled{opacity:.5;cursor:not-allowed}.field{display:flex;flex-direction:column;gap:6px;min-width:0}.field label{font-size:11px;font-weight:850;color:#537364}.field input,.field select{height:42px;border:1px solid #cbded0;border-radius:10px;padding:0 11px;background:#fff;color:#183b2c;min-width:0;width:100%}.connection{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}.notice{background:#edf7ef;color:#286444;border-radius:11px;padding:11px 13px;font-size:12px;line-height:1.5;margin-top:11px}.notice.warn{background:#fff6e7;color:#84560b}.notice.error{background:#fff0ee;color:#9b342e}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin:15px 0}.metric{padding:18px;min-height:112px}.material-metrics{grid-template-columns:repeat(3,1fr);margin-top:-5px}.material-metrics .metric{min-height:90px}.metric .label{font-size:10px;letter-spacing:.7px;font-weight:900;color:#6e8779;text-transform:uppercase}.metric .num{font-size:29px;color:var(--green);font-weight:900;margin-top:10px;letter-spacing:-.7px}.metric small{color:var(--muted);font-size:11px}.cols{display:grid;grid-template-columns:1.2fr .8fr;gap:15px;margin-top:15px}.chart-wrap{height:310px;position:relative}.chart-wrap canvas{width:100%;height:100%;display:block}.chart-legend{display:flex;gap:13px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin-top:8px}.diagnostics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.diag{border:1px solid var(--line);border-radius:13px;padding:12px;min-height:91px;background:#fbfdfb}.diag-top{display:flex;justify-content:space-between;gap:8px;align-items:center}.diag strong{font-size:12px}.badge{font-size:10px;font-weight:900;border-radius:30px;padding:5px 8px;white-space:nowrap;background:#edf2ef;color:#607468}.badge.ok{background:#e4f6e9;color:#137747}.badge.fail{background:#ffedeb;color:#ad342b}.badge.warn{background:#fff4df;color:#93600b}.diag p{font-size:11px;color:var(--muted);line-height:1.4;margin:8px 0 0}.two{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:15px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:620px}th{text-align:left;color:#71877a;font-size:10px;text-transform:uppercase;padding:10px;border-bottom:1px solid var(--line)}td{padding:11px 10px;border-bottom:1px solid #e8efe9;font-size:12px}tbody tr:last-child td{border:0}.uid{font-family:Consolas,monospace;color:#567365}.person{font-weight:850}.rank-row,.activity-row{display:grid;grid-template-columns:30px 1fr auto;gap:10px;align-items:center;padding:11px 0;border-bottom:1px solid #edf2ee}.rank{display:grid;place-items:center;background:#e8f5eb;color:var(--green);width:28px;height:28px;border-radius:9px;font-weight:900}.rank-row strong,.activity-row strong{font-size:12px}.muted{color:var(--muted);font-size:11px;margin-top:3px}.empty{text-align:center;color:#819388;padding:22px 8px;font-size:12px}.section{margin-top:15px}.settings{display:grid;grid-template-columns:1fr 1fr;gap:15px}.formula{background:#effbdc;color:#14552f;font-weight:900;text-align:center;border-radius:12px;padding:12px;margin-top:10px}.modal{position:fixed;inset:0;background:#082318a8;display:none;align-items:center;justify-content:center;padding:15px;z-index:10}.modal.open{display:flex}.modal-box{width:min(500px,100%);background:white;border-radius:18px;padding:21px}.modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.modal-head h2{margin:0}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.span2{grid-column:1/-1}.footer{font-size:11px;color:#718579;background:#f8fbf8;border-left:3px solid #a4d2b1;padding:12px;margin-top:14px;line-height:1.55}.toast{position:fixed;right:20px;bottom:20px;background:#113e2b;color:white;padding:13px 16px;border-radius:12px;box-shadow:var(--shadow);opacity:0;transform:translateY(8px);transition:.2s;z-index:20;pointer-events:none;max-width:calc(100vw - 40px);font-size:12px}.toast.show{opacity:1;transform:translateY(0)}
+@media(max-width:950px){.metrics{grid-template-columns:repeat(2,1fr)}.material-metrics{grid-template-columns:repeat(3,1fr)}.cols{grid-template-columns:1fr}.diagnostics{grid-template-columns:repeat(2,1fr)}.settings{grid-template-columns:1fr}}
+@media(max-width:600px){.top{padding:16px;align-items:flex-start;flex-direction:column}.wrap{padding:0 12px 28px}.nav{display:grid;grid-template-columns:repeat(2,1fr)}.nav button{text-align:center}.connection{grid-template-columns:1fr}.connection .btn{width:100%}.metrics{gap:9px}.metric{padding:13px}.metric .num{font-size:23px}.card{padding:15px}.two{grid-template-columns:1fr}.diagnostics{grid-template-columns:1fr 1fr}.form-grid{grid-template-columns:1fr}.span2{grid-column:auto}.head{align-items:flex-start;flex-direction:column}}
+
+.header-pills{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.connection-pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.workflow{margin-top:15px;overflow:hidden;position:relative}
+.workflow:before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:linear-gradient(180deg,#21bd78,#74d9a3);}
+.workflow-top{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.workflow-live{display:flex;align-items:center;gap:10px}
+.pulse-orb{width:13px;height:13px;border-radius:50%;background:#a5b6aa;box-shadow:0 0 0 0 #22b87855;flex:none}
+.pulse-orb.active{background:#18b871;animation:orbPulse 1.3s infinite}
+@keyframes orbPulse{0%{box-shadow:0 0 0 0 #22b87865}70%{box-shadow:0 0 0 11px #22b87800}100%{box-shadow:0 0 0 0 #22b87800}}
+.workflow-title{font-size:15px;font-weight:900;color:#143c2b}
+.workflow-detail{font-size:12px;color:var(--muted);line-height:1.5;margin-top:4px}
+.workflow-steps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:17px}
+.w-step{position:relative;border:1px solid #e1ebe4;border-radius:13px;padding:11px 9px;background:#fbfdfb;min-height:82px;opacity:.7;transition:all .35s ease}
+.w-step .w-icon{width:26px;height:26px;border-radius:9px;background:#edf3ef;display:grid;place-items:center;font-size:13px;margin-bottom:7px;transition:all .35s ease}
+.w-step strong{display:block;font-size:10px;color:#536c5e}
+.w-step small{display:block;font-size:9px;color:#8a9b90;margin-top:4px;line-height:1.3}
+.w-step.active{opacity:1;border-color:#72c99a;background:#effaf3;box-shadow:0 5px 18px #0d87451a;transform:translateY(-2px)}
+.w-step.active .w-icon{background:#0c9156;color:white;animation:stepPop .65s ease}
+.w-step.done{opacity:1;background:#f3faf5;border-color:#cfe9d7}
+.w-step.done .w-icon{background:#dcf5e4;color:#087c4b}
+@keyframes stepPop{0%{transform:scale(.65) rotate(-12deg)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
+.workflow-progress{height:5px;background:#edf3ef;border-radius:20px;margin-top:14px;overflow:hidden}
+.workflow-progress span{height:100%;display:block;width:0;background:linear-gradient(90deg,#0b8d54,#40d68c);border-radius:20px;transition:width .55s cubic-bezier(.2,.8,.2,1)}
+.scan-overlay{position:fixed;inset:0;z-index:100;background:rgba(3,22,15,.72);backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;padding:18px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .42s ease,visibility .42s ease}
+.scan-overlay.active{opacity:1;visibility:visible;pointer-events:auto}
+.scan-card{width:min(620px,100%);border:1px solid #ffffff30;border-radius:24px;overflow:hidden;background:linear-gradient(145deg,#103b29,#071e16);color:white;box-shadow:0 30px 100px #0008;transform:translateY(24px) scale(.94);transition:transform .48s cubic-bezier(.2,.85,.25,1)}
+.scan-overlay.active .scan-card{transform:translateY(0) scale(1)}
+.scan-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid #ffffff1c}
+.scan-head strong{font-size:15px;letter-spacing:.2px}.scan-head small{display:block;color:#a9d7bb;font-size:11px;margin-top:4px}
+.scan-live{font-size:10px;font-weight:900;color:#83f6b4;background:#1b7950;padding:7px 10px;border-radius:30px;display:flex;gap:7px;align-items:center}
+.scan-live:before{content:"";width:7px;height:7px;border-radius:50%;background:#8cffbf;box-shadow:0 0 0 4px #8cffbf24;animation:orbPulse 1.2s infinite}
+.camera-preview{position:relative;margin:18px auto 12px;width:min(500px,calc(100% - 36px));aspect-ratio:4/3;background:radial-gradient(circle at center,#214e39,#06170f 72%);border:1px solid #5ac58c88;border-radius:18px;overflow:hidden;display:grid;place-items:center}
+.camera-preview:before,.camera-preview:after{content:"";position:absolute;width:38px;height:38px;border-color:#75f5af;border-style:solid;z-index:3;pointer-events:none}
+.camera-preview:before{left:12px;top:12px;border-width:2px 0 0 2px;border-radius:5px 0 0}
+.camera-preview:after{right:12px;bottom:12px;border-width:0 2px 2px 0;border-radius:0 0 5px}
+.scan-reticle{position:absolute;width:43%;height:43%;border:1px solid #8fffc0a0;border-radius:12px;z-index:2;box-shadow:0 0 28px #4fffa122;animation:reticle 2.4s ease-in-out infinite}
+@keyframes reticle{0%,100%{transform:scale(.92);opacity:.55}50%{transform:scale(1.04);opacity:1}}
+.scan-line{position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,transparent,#8cffbe,transparent);box-shadow:0 0 18px #65ffaf;z-index:4;animation:scanLine 2.1s ease-in-out infinite}
+@keyframes scanLine{0%{top:4%;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:96%;opacity:0}}
+.scan-ghost{text-align:center;color:#a1d9b7;z-index:1;transition:opacity .3s ease}
+.scan-ghost .lens{font-size:48px;display:block;filter:drop-shadow(0 0 16px #4ae38c88);animation:lensFloat 2s ease-in-out infinite}
+.scan-ghost small{font-size:11px;display:block;margin-top:10px;letter-spacing:.7px}
+@keyframes lensFloat{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-7px) scale(1.07)}}
+.scan-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#07170f;opacity:0;transform:scale(.94);transition:opacity .5s ease,transform .6s cubic-bezier(.2,.8,.2,1);z-index:1}
+.camera-preview.has-photo .scan-photo{opacity:1;transform:scale(1)}
+.camera-preview.has-photo .scan-ghost{opacity:0}
+.scan-meta{padding:2px 22px 18px}.scan-meta strong{font-size:13px}.scan-meta p{font-size:11px;color:#abd1b9;line-height:1.5;margin:6px 0 0}
+.scan-bar{height:5px;background:#ffffff20;border-radius:20px;margin-top:14px;overflow:hidden}.scan-bar span{display:block;height:100%;width:22%;border-radius:20px;background:linear-gradient(90deg,#35c47d,#a0ffd0);animation:scanProgress 2.5s ease-in-out infinite}
+@keyframes scanProgress{0%{transform:translateX(-110%)}100%{transform:translateX(470%)}}
+.camera-preview.has-photo .scan-line,.camera-preview.has-photo .scan-reticle{opacity:0;animation:none}
+.camera-preview.has-photo .scan-bar span{animation:none;width:100%;transform:none}
+@media(max-width:760px){.workflow-steps{grid-template-columns:repeat(3,minmax(0,1fr))}.header-pills{justify-content:flex-start}.scan-card{border-radius:19px}}
+@media(max-width:480px){.workflow-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.w-step{min-height:70px}.scan-head{padding:14px}.scan-meta{padding:2px 16px 15px}}
+
+</style></head>
+<body>
+<header class="top"><div class="brand"><div class="logo">♻</div><div><h1>YEŞİL PUAN</h1><p>Akıllı atık toplama • RFID • Karbon etki takibi</p></div></div><div class="header-pills"><div class="online-pill"><span id="headerDot" class="led"></span><span id="headerStatus">Ana kart bekleniyor</span></div><div class="online-pill"><span id="cameraHeaderDot" class="led"></span><span id="cameraHeaderStatus">Deneyap kamera bekleniyor</span></div></div></header>
+<main class="wrap">
+<nav class="nav"><button class="active" data-page="home">▦ Genel Bakış</button><button data-page="people">♙ Katılımcılar</button><button data-page="impact">🌱 Kişisel Rapor</button><button data-page="settings">⚙ Ayarlar</button></nav>
+<section class="page active" id="page-home">
+  <div class="card"><div class="head"><div><h2>ESP32 bağlantısı ve açılış kontrolü</h2><p class="sub">Ana kontrol kartının IP adresini gir. Deneyap Kamera ve bilgisayar da aynı Wi-Fi ağında olmalı.</p></div><div class="connection-pills"><span id="deviceBadge" class="badge warn">Ana kart bekleniyor</span><span id="cameraBadge" class="badge warn">Kamera bekleniyor</span></div></div>
+    <div class="connection"><div class="field"><label for="deviceUrlTop">ESP32 adresi</label><input id="deviceUrlTop" placeholder="http://192.168.1.119" autocomplete="url"></div><button class="btn" id="connectTop">Adresi kaydet ve bağlan</button></div><div class="notice" id="connectionNotice">Bilgisayar ve ana kart aynı Wi-Fi ağında olmalı. Bağlantı adresini girdikten sonra kontrol et.</div><p class="sub" id="cameraConnectionText" style="margin-top:8px">Deneyap kartı ayrıca kontrol ediliyor…</p>
+  </div>
+  <div class="card workflow" id="workflowCard">
+    <div class="workflow-top"><div><div class="workflow-title" id="workflowTitle">Sistem hazır — RFID kartı bekleniyor</div><div class="workflow-detail" id="workflowDetail">Kart okutulduğunda kamera, Gemini ve kapak işlemlerini burada adım adım göreceksin.</div></div><div class="workflow-live"><span class="pulse-orb" id="workflowOrb"></span><span class="badge" id="workflowBadge">BEKLEMEDE</span></div></div>
+    <div class="workflow-steps" id="workflowSteps">
+      <div class="w-step" data-flow="card"><span class="w-icon">▣</span><strong>RFID kartı</strong><small>Kullanıcı doğrulama</small></div>
+      <div class="w-step" data-flow="camera"><span class="w-icon">◉</span><strong>Kamera</strong><small>3 sn sonra fotoğraf</small></div>
+      <div class="w-step" data-flow="ai"><span class="w-icon">✦</span><strong>Gemini AI</strong><small>Malzeme analizi</small></div>
+      <div class="w-step" data-flow="decision"><span class="w-icon">✓</span><strong>Karar</strong><small>Cam / PET / Metal</small></div>
+      <div class="w-step" data-flow="lid"><span class="w-icon">↕</span><strong>Kapak</strong><small>5 sn açık kalır</small></div>
+      <div class="w-step" data-flow="record"><span class="w-icon">★</span><strong>Puan kaydı</strong><small>Kişiye eklenir</small></div>
+    </div>
+    <div class="workflow-progress"><span id="workflowProgress"></span></div>
+  </div>
+  <div class="metrics">
+    <div class="card metric"><div class="label">Onaylı atık adedi</div><div class="num" id="mBottles">0</div><small>Cam + PET + metal toplamı</small></div>
+    <div class="card metric"><div class="label">Toplanan atık ağırlığı</div><div class="num" id="mWeight">0 g</div><small>Üç malzemenin tahmini toplamı</small></div>
+    <div class="card metric"><div class="label">Tahmini PET CO₂</div><div class="num" id="mCo2">0 g</div><small>Ayarlardaki PET katsayısına göre</small></div>
+    <div class="card metric"><div class="label">Toplam Yeşil Puan</div><div class="num" id="mPoints">0</div><small>Cam 3 • PET 2 • Metal 4 puan (varsayılan)</small></div>
+  </div>
+  <div class="metrics material-metrics"><div class="card metric"><div class="label">Cam</div><div class="num" id="mGlass">0</div><small>Onaylı cam atık</small></div><div class="card metric"><div class="label">PET</div><div class="num" id="mPet">0</div><small>Onaylı PET atık</small></div><div class="card metric"><div class="label">Metal</div><div class="num" id="mMetal">0</div><small>Onaylı metal atık</small></div></div>
+  <div class="card"><div class="head"><div><h2>📊 Katılımcı karşılaştırma grafiği</h2><p class="sub">Grafik biçimini ve göstermek istediğin ölçümü Ayarlar bölümünden değiştir.</p></div><span id="chartCaption" class="badge">Sütun • Atık adedi</span></div><div class="chart-wrap"><canvas id="mainChart" aria-label="Katılımcı grafiği"></canvas></div><div class="chart-legend" id="chartLegend"></div></div>
+  <div class="card section"><div class="head"><div><h2>🧪 Donanım sağlık raporu</h2><p class="sub">Ana kart, Deneyap Kamera, LCD, servo ve sensör kontrolleri. Fiziksel geri bildirim olmayan parçalar ayrıca belirtilir.</p></div><button class="btn secondary" id="rerunDiagnostics">Raporu yenile</button></div><div id="diagnosticGrid" class="diagnostics"><div class="diag"><strong>Tarayıcı</strong><p>Yerel kontroller çalışıyor…</p></div></div><div class="footer">Önemli: ESP32; LCD I²C yanıtını, RFID çipini, servo PWM bağlantısını ve GPIO14 üzerindeki IR sensör dijital çıkışını okuyabilir. LED'in gerçekten ışık verdiğini, buzzer'ın duyulduğunu veya servo mekanizmasının fiziksel olarak döndüğünü ayrıca elektronik geri bildirim olmadan kesin doğrulayamaz. Bu parçalar için yazılım testi ve gözle kontrol birlikte kullanılır.</div></div>
+  <div class="two"><div class="card"><div class="head"><h2>🏆 Liderlik tablosu</h2><button class="btn secondary" data-goto="people">Kişileri yönet</button></div><div id="leaderboard" class="empty">Henüz katılımcı yok.</div></div><div class="card"><div class="head"><h2>Son işlemler</h2><button class="btn secondary" data-goto="impact">Kişisel rapor</button></div><div id="recent" class="empty">Henüz işlem yok.</div></div></div>
+</section>
+<section class="page" id="page-people"><div class="card"><div class="head"><div><h2>Katılımcı yönetimi</h2><p class="sub">Her RFID UID benzersiz olmalı. Gemini görüntüyü sınıflandırınca malzeme türü ve ona ait puan kaydedilir.</p></div><button class="btn" id="addPerson">＋ Katılımcı ekle</button></div><div class="field" style="max-width:420px;margin-bottom:12px"><label for="searchPeople">Katılımcı ara</label><input id="searchPeople" placeholder="Ad veya UID"></div><div class="table-wrap"><table><thead><tr><th>Ad soyad</th><th>Okul no</th><th>UID</th><th>Cam</th><th>PET</th><th>Metal</th><th>Toplam</th><th>Puan</th><th></th></tr></thead><tbody id="peopleRows"></tbody></table></div><div id="peopleEmpty" class="empty">Henüz katılımcı eklenmedi.</div></div></section>
+<section class="page" id="page-impact"><div class="card"><div class="head"><div><h2>🌍 Kişiye özel çevresel katkı</h2><p class="sub">Bir kişinin cam, PET ve metal katkısını, toplam ağırlığını ve puanını görüntüle.</p></div></div><div class="field" style="max-width:430px"><label for="impactPerson">Katılımcı</label><select id="impactPerson"><option value="">Kişi seç…</option></select></div><div id="impactEmpty" class="empty">Rapor için katılımcı seç.</div><div id="impactPanel" style="display:none;margin-top:15px"><h2 id="impactName"></h2><div class="metrics"><div class="card metric"><div class="label">Toplam atık ağırlığı</div><div class="num" id="iWeight">0 g</div></div><div class="card metric"><div class="label">Tahmini CO₂</div><div class="num" id="iCo2">0 g</div></div><div class="card metric"><div class="label">Yeşil Puan</div><div class="num" id="iPoints">0</div></div><div class="card metric"><div class="label">Toplam atık adedi</div><div class="num" id="iBottles">0</div></div></div><div class="notice" id="impactStory"></div><div class="footer">CO₂ göstergesi yalnızca PET ağırlığı için, ayarlarda tanımlanan katsayıyla hesaplanan tahmini bir değerdir; doğrudan ölçüm değildir.</div><h3 style="margin-top:18px">Son işlemler</h3><div id="impactHistory"></div></div></div></section>
+<section class="page" id="page-settings"><div class="settings">
+  <div class="card"><h2>Bağlantılar ve Gemini AI</h2><p class="sub">Ana ESP32 ile Deneyap Kamera farklı IP adreslerinde çalışır; ikisi de aynı yerel Wi-Fi ağına bağlanmalıdır.</p><div class="field" style="margin-top:13px"><label for="deviceUrl">Ana kontrol kartı IP adresi (Wemos / ESP32)</label><input id="deviceUrl" placeholder="http://192.168.1.119"></div><div class="field" style="margin-top:11px"><label for="cameraUrl">Deneyap Kamera IP adresi</label><input id="cameraUrl" placeholder="http://192.168.1.120"></div><div class="field" style="margin-top:11px"><label for="geminiApiKey">Google Gemini API anahtarı</label><input id="geminiApiKey" type="password" autocomplete="off" placeholder="Gemini API anahtarını buraya gir"></div><div class="field" style="margin-top:11px"><label for="geminiModel">Gemini model adı</label><input id="geminiModel" value="gemini-3.5-flash-lite" placeholder="gemini-3.5-flash-lite"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="connectSettings">Bağlantıları kaydet ve kontrol et</button><button class="btn secondary" id="testGemini">Gemini API'yi test et</button><button class="btn secondary" id="clearGeminiKey">API anahtarını temizle</button></div><p class="notice" id="geminiTestResult" style="margin-top:12px">Gemini testi henüz yapılmadı. Anahtarını girdikten sonra test düğmesine bas.</p><p class="footer">API anahtarı yalnızca bu tarayıcı sekmesinin oturumu boyunca sessionStorage içinde tutulur ve yedek dosyasına eklenmez. Bu doğrudan tarayıcı bağlantısı prototip içindir; anahtar tarayıcı geliştirici araçlarından görülebilir. Herkese açık dağıtımda anahtarı sunucu tarafında saklayan bir ara servis kullan.</p></div>
+  <div class="card"><h2>Malzeme ağırlıkları ve puanları</h2><p class="sub">Gemini hangi malzemeyi tanırsa o satırdaki ağırlık ve puan kaydedilir. Değerleri değiştirebilirsin.</p><div class="form-grid" style="margin-top:13px"><div class="field"><label for="glassGrams">Cam ağırlığı (g / parça)</label><input id="glassGrams" type="number" min="1" max="5000" step="1"></div><div class="field"><label for="glassPoints">Cam puanı / parça</label><input id="glassPoints" type="number" min="0" max="10000" step="0.5"></div><div class="field"><label for="petGrams">PET ağırlığı (g / parça)</label><input id="petGrams" type="number" min="1" max="1000" step="1"></div><div class="field"><label for="petPoints">PET puanı / parça</label><input id="petPoints" type="number" min="0" max="10000" step="0.5"></div><div class="field"><label for="metalGrams">Metal ağırlığı (g / parça)</label><input id="metalGrams" type="number" min="1" max="2000" step="1"></div><div class="field"><label for="metalPoints">Metal puanı / parça</label><input id="metalPoints" type="number" min="0" max="10000" step="0.5"></div></div><div class="field" style="margin-top:12px"><label for="co2PerKg">1 kg PET için tahmini CO₂ tasarrufu (kg)</label><input id="co2PerKg" type="number" min="0" max="20" step="0.1"></div><div class="formula">Varsayılan puanlar: Cam 3 • PET 2 • Metal 4</div><button class="btn" id="saveCalc" style="margin-top:12px">Malzeme ve karbon ayarlarını kaydet</button><p class="sub" style="margin-top:10px">Varsayılan ağırlıklar yaklaşık kabul değerleridir: Cam 250 g, PET 20 g, metal 15 g. Kendi atık türünüze göre ayarlayın. Eski PET kayıtları korunur.</p></div>
+  <div class="card"><h2>Grafik görünümü</h2><p class="sub">Genel bakış ekranındaki grafiğin türünü ve ölçümünü seç.</p><div class="field" style="margin-top:13px"><label for="chartType">Grafik türü</label><select id="chartType"><option value="bar">Havalı sütun grafiği</option><option value="doughnut">Daire grafiği</option></select></div><div class="field" style="margin-top:11px"><label for="chartMetric">Grafikte göster</label><select id="chartMetric"><option value="bottles">Atık adedi</option><option value="points">Yeşil puan</option><option value="co2">Tahmini PET CO₂ (kg)</option><option value="weight">Toplam atık ağırlığı (kg)</option></select></div><button class="btn" id="saveChart" style="margin-top:12px">Grafik ayarlarını kaydet</button></div>
+  <div class="card"><h2>Veri yedeği</h2><p class="sub">Katılımcılar ve işlem geçmişini JSON olarak dışa aktar veya geri yükle.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:13px"><button class="btn" id="exportBackup">Yedek indir</button><button class="btn secondary" id="importBackup">Yedek yükle</button><input type="file" id="backupFile" accept="application/json" hidden></div><div class="footer">Veriler şu anda bu tarayıcının localStorage alanında tutulur. Farklı bilgisayarlarda otomatik eşitlenmez.</div></div>
+</div></section>
+</main>
+<div class="scan-overlay" id="scanOverlay" aria-hidden="true">
+  <div class="scan-card">
+    <div class="scan-head"><div><strong>YEŞİL PUAN • AKILLI KAMERA</strong><small id="scanOverlayUid">RFID işlemi başlatılıyor</small></div><span class="scan-live" id="scanLivePill">CANLI TARAMA</span></div>
+    <div class="camera-preview" id="cameraPreview"><div class="scan-line"></div><div class="scan-reticle"></div><div class="scan-ghost"><span class="lens">◉</span><small>DENEYAP CAMERA</small></div><img class="scan-photo" id="scanPhoto" alt="Deneyap Kameranın yakaladığı atık görüntüsü"></div>
+    <div class="scan-meta"><strong id="scanOverlayTitle">Kamera hazırlanıyor…</strong><p id="scanOverlayDetail">RFID kartı doğrulandı. Görüntü yakalama işlemi başlatılıyor.</p><div class="scan-bar"><span></span></div></div>
+  </div>
+</div>
+<div class="modal" id="personModal"><div class="modal-box"><div class="modal-head"><h2 id="modalTitle">Katılımcı ekle</h2><button class="btn secondary" id="closeModal">✕</button></div><form id="personForm"><input id="personId" type="hidden"><div class="form-grid"><div class="field span2"><label for="personName">Ad soyad</label><input id="personName" required maxlength="80"></div><div class="field"><label for="personNumber">Okul no</label><input id="personNumber" maxlength="20"></div><div class="field"><label for="personUid">RFID UID</label><input id="personUid" required maxlength="32" placeholder="866CA0BC"></div></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px"><button type="button" class="btn secondary" id="cancelModal">Vazgeç</button><button class="btn" type="submit">Kaydet</button></div></form></div></div>
+<div class="toast" id="toast"></div>
+<script>
+(()=>{'use strict';
+const KEY='yesilPuanPanel_v3';
+const DEFAULTS={
+  deviceUrl:'http://192.168.1.119',
+  cameraUrl:'http://192.168.1.120',
+  geminiModel:'gemini-3.5-flash-lite',
+  bottleGrams:20,pointsPerKg:100,co2PerKg:2,
+  materials:{glass:{grams:250,points:3},pet:{grams:20,points:2},metal:{grams:15,points:4}},
+  chartType:'bar',chartMetric:'bottles'
+};
+const MATERIALS=['glass','pet','metal'];
+const MATERIAL_LABELS={glass:'Cam',pet:'PET',metal:'Metal',other:'Uygun değil',uncertain:'Belirsiz'};
+const $=id=>document.getElementById(id);
+const n=(v,d=0)=>Number.isFinite(Number(v))?Number(v):d;
+const uid=v=>String(v||'').replace(/[^0-9a-f]/gi,'').toUpperCase();
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=(v,d=0)=>new Intl.NumberFormat('tr-TR',{maximumFractionDigits:d}).format(v);
+const id=()=>crypto.randomUUID?crypto.randomUUID():`id-${Date.now()}-${Math.random()}`;
+function load(){
+  try{
+    let raw=localStorage.getItem(KEY),x=raw?JSON.parse(raw):null;
+    if(!x){
+      const oldRaw=localStorage.getItem('yesilPuanPanel_v2');
+      if(oldRaw){const old=JSON.parse(oldRaw);x={config:{deviceUrl:old.config?.deviceUrl,bottleGrams:old.config?.bottleGrams,pointsPerKg:100,co2PerKg:2,chartType:'bar',chartMetric:'bottles'},people:old.people,logs:old.logs,seen:old.seenScanIds};}
+    }
+    if(!x)return {config:{...DEFAULTS,materials:{...DEFAULTS.materials}},people:[],logs:[],seen:[]};
+    return {config:{...DEFAULTS,...x.config,materials:{glass:{...DEFAULTS.materials.glass,...(x.config?.materials?.glass||{})},pet:{...DEFAULTS.materials.pet,...(x.config?.materials?.pet||{})},metal:{...DEFAULTS.materials.metal,...(x.config?.materials?.metal||{})}}},people:Array.isArray(x.people)?x.people:[],logs:Array.isArray(x.logs)?x.logs:[],seen:Array.isArray(x.seen)?x.seen:[]};
+  }catch{return {config:{...DEFAULTS,materials:{...DEFAULTS.materials}},people:[],logs:[],seen:[]}}
+}
+let db=load(),pollTimer=null,healthTimer=null,requestBusy=false,connected=false,pollEnabled=false,lastDiag=null,toastTimer=null,diagBusy=false,scanCloseTimer=null,scanPhotoUrl=null,workflowStage='idle';
+if(!db.config.geminiModel||db.config.geminiModel==='gemini-3.8-flash')db.config.geminiModel='gemini-3.5-flash-lite';
+const seen=new Set(db.seen),attemptedScans=new Set();
+function save(){db.seen=[...seen].slice(-300);localStorage.setItem(KEY,JSON.stringify(db))}
+function toast(t){$('toast').textContent=t;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),4200)}
+function mass(kgValue){return kgValue<1?`${fmt(kgValue*1000,1)} g`:`${fmt(kgValue,3)} kg`}
+function carbon(kgValue){return kgValue<1?`${fmt(kgValue*1000,1)} g`:`${fmt(kgValue,3)} kg`}
+function materialOf(log){return MATERIALS.includes(log?.material)?log.material:'pet'}
+function itemCountOf(log){return Math.max(0,n(log?.items, n(log?.bottles,1)))}
+function materialSettings(material){return db.config.materials?.[material]||DEFAULTS.materials[material]}
+function logWeightGrams(log){
+  if(Number.isFinite(Number(log?.weightGrams)))return Math.max(0,Number(log.weightGrams));
+  const material=materialOf(log),perItem=material==='pet'?n(db.config.bottleGrams,20):n(materialSettings(material).grams,DEFAULTS.materials[material].grams);
+  return itemCountOf(log)*perItem;
+}
+function countFor(pid=null,material=null){
+  return db.logs.filter(x=>(pid===null||x.personId===pid)&&(material===null||materialOf(x)===material)).reduce((sum,x)=>sum+itemCountOf(x),0);
+}
+function totalWeightGrams(pid=null,material=null){
+  return db.logs.filter(x=>(pid===null||x.personId===pid)&&(material===null||materialOf(x)===material)).reduce((sum,x)=>sum+logWeightGrams(x),0);
+}
+function totalPoints(pid=null){return db.logs.filter(x=>pid===null||x.personId===pid).reduce((sum,x)=>sum+n(x.points,0),0)}
+function petCo2Kg(pid=null){return totalWeightGrams(pid,'pet')/1000*n(db.config.co2PerKg,2)}
+function peopleActive(){return db.people.filter(p=>p.active!==false)}
+function base(){let v=(db.config.deviceUrl||DEFAULTS.deviceUrl).trim().replace(/\/+$/,'');if(!/^https?:\/\//i.test(v))v='http://'+v;return v}
+function cameraBase(){let v=(db.config.cameraUrl||DEFAULTS.cameraUrl).trim().replace(/\/+$/,'');if(!/^https?:\/\//i.test(v))v='http://'+v;return v}
+async function fetchTimeout(url,opt={},ms=5000){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),ms);
+  try{
+    return await fetch(url,{...opt,mode:opt.mode||'cors',signal:controller.signal,cache:'no-store',credentials:'omit'});
+  }catch(error){
+    if(error.name==='AbortError')throw new Error(`Zaman aşımı: ${url} (${Math.round(ms/1000)} sn)`);
+    throw error;
+  }finally{clearTimeout(timer)}
+}
+function showConnection(ok,msg){
+  connected=ok;
+  $('headerDot').classList.toggle('on',ok);
+  $('headerStatus').textContent=ok?'Ana Wemos bağlı':'Ana Wemos erişilemiyor';
+  $('deviceBadge').className='badge '+(ok?'ok':'fail');
+  $('deviceBadge').textContent=ok?'ANA KART BAĞLI':'ANA KART YOK';
+  $('connectionNotice').className='notice '+(ok?'':'error');
+  $('connectionNotice').textContent=msg;
+}
+function showCameraConnection(wifiOk,cameraReady,detail,ip=''){
+  $('cameraHeaderDot').classList.toggle('on',wifiOk);
+  $('cameraHeaderStatus').textContent=wifiOk?'Deneyap Wi-Fi bağlı':'Deneyap erişilemiyor';
+  $('cameraBadge').className='badge '+(wifiOk?(cameraReady?'ok':'warn'):'fail');
+  $('cameraBadge').textContent=!wifiOk?'KAMERA KARTI YOK':(cameraReady?'KAMERA HAZIR':'WI-FI BAĞLI • KAMERA HATA');
+  $('cameraConnectionText').textContent=(wifiOk?'Deneyap Kart Wi-Fi üzerinden erişilebilir':'Deneyap Kart adresine erişilemiyor')+(ip?' • '+ip:'')+(detail?' • '+detail:'');
+}
+const diagNames={wifi:'Ana kart Wi-Fi',camera:'Deneyap Kart Wi-Fi',cameraModule:'Deneyap Kamera modülü',lcd:'16×2 LCD',rfid:'RFID okuyucu',servo:'SG90 servo',irSensor:'Kızılötesi engel sensörü',leds:'Kırmızı / yeşil LED',buzzer:'Buzzer'};
+function renderDiagnostics(d){
+  lastDiag=d;let out='';
+  for(const [key,label] of Object.entries(diagNames)){
+    let x=d?.[key],status='fail',tag='ULAŞILAMADI',detail='Kontrol sonucu alınamadı.';
+    if(x){detail=x.detail||'';if(x.ok===true&&x.verified===false){status='warn';tag='KOMUT HAZIR';}else if(x.ok===true){status='ok';tag='BAĞLI / HAZIR';}else{status='fail';tag='KONTROL GEREKİYOR';}
+      if((key==='wifi'||key==='camera')&&x.ip)detail+=' • '+x.ip;
+      if(key==='lcd'&&x.address)detail+=' • '+x.address;
+      if(key==='rfid'&&x.version)detail+=' • '+x.version;
+      if(key==='irSensor'){detail+=` • GPIO${x.pin} • ham ${x.rawLevel||'—'} • algılama ${x.detectedVotes??0}/${x.sampleCount??5}`;if(x.objectDetected)detail='Engel algılandı; kapak güvenlik nedeniyle kilitli. '+detail;}
+    }
+    out+=`<div class="diag"><div class="diag-top"><strong>${label}</strong><span class="badge ${status}">${tag}</span></div><p>${esc(detail)}</p></div>`;
+  }
+  $('diagnosticGrid').innerHTML=out;
+}
+function localChecks(){
+  let items=[];
+  try{localStorage.setItem('__yp_test','1');localStorage.removeItem('__yp_test');items.push(['Tarayıcı kaydı','ok','localStorage yazma/okuma başarılı']);}catch(e){items.push(['Tarayıcı kaydı','fail','Tarayıcı depolaması kullanılamıyor.']);}
+  let canvas=$('mainChart'),ctx=canvas?.getContext('2d');items.push(['Grafik motoru',ctx?'ok':'fail',ctx?'Canvas 2D hazır':'Canvas desteği bulunamadı']);items.push(['Panel arayüzü','ok','HTML ve JavaScript açıldı']);
+  $('diagnosticGrid').innerHTML=items.map(([a,s,d])=>`<div class="diag"><div class="diag-top"><strong>${a}</strong><span class="badge ${s}">${s==='ok'?'HAZIR':'HATA'}</span></div><p>${d}</p></div>`).join('')+'<div class="diag"><div class="diag-top"><strong>Ağ cihazları</strong><span class="badge warn">KONTROL BEKLİYOR</span></div><p>Bağlantı düğmesine basınca Wemos ve Deneyap ayrı ayrı sınanır.</p></div>';
+}
+async function hardwareCheck(){
+  if(diagBusy)return null;
+  diagBusy=true;
+  let d={};
+  try{
+    const r=await fetchTimeout(base()+'/diagnostics?_='+Date.now(),{mode:'cors'},6500);
+    if(!r.ok)throw new Error('Ana kart /diagnostics HTTP '+r.status);
+    d=await r.json();
+    d.wifi=d.wifi||{ok:true,detail:'Ana kart /diagnostics yanıt verdi.'};
+    d.wifi.ok=true; // HTTP yanıtı veren ana kart ağ üzerinden erişilebilir.
+  }catch(e){
+    d.wifi={ok:false,detail:'Ana Wemos /diagnostics erişim hatası: '+e.message};
+    for(const key of ['lcd','rfid','servo','irSensor','leds','buzzer'])d[key]={ok:false,detail:'Ana kart raporu alınamadı.'};
+  }
+  try{
+    const cr=await fetchTimeout(cameraBase()+'/status?_='+Date.now(),{mode:'cors'},6500);
+    if(!cr.ok)throw new Error('Deneyap /status HTTP '+cr.status);
+    const c=await cr.json();
+    const cameraWifi=c.wifiConnected===true || (c.wifiConnected===undefined && c.ok===true);
+    const moduleReady=c.cameraReady===true;
+    d.camera={ok:cameraWifi,ip:c.ip||'',detail:cameraWifi?'Deneyap web sunucusu yanıt verdi; Wi-Fi bağlantısı doğrulandı.':(c.detail||'Kart Wi-Fi bağlantısı kurmamış görünüyor.')};
+    d.cameraModule={ok:moduleReady,verified:true,detail:moduleReady?'Kamera kare üretebiliyor.':(c.detail||'Kart erişilebilir; ancak kamera henüz hazır kare üretmiyor.')};
+    showCameraConnection(cameraWifi,moduleReady,c.detail||'',c.ip||'');
+  }catch(e){
+    d.camera={ok:false,detail:'Deneyap /status isteği başarısız: '+e.message};
+    d.cameraModule={ok:false,detail:'Kamera modülü kontrol edilemedi; önce Deneyap Wi-Fi adresini test et.'};
+    showCameraConnection(false,false,e.message);
+  }
+  renderDiagnostics(d);
+  diagBusy=false;
+  return d.wifi?.ok===true&&d.camera?.ok===true;
+}
+const flowOrder=['card','camera','ai','decision','lid','record'];
+const flowLabels={idle:'Sistem hazır — RFID kartı bekleniyor',card:'RFID kartı algılandı',camera:'Deneyap Kamera görüntü yakalıyor',ai:'Gemini görüntüyü inceliyor',decision:'Malzeme kararı oluşturuldu',lid:'Kapak kontrol ediliyor',record:'Puan ve kayıt tamamlandı'};
+function setWorkflow(stage,title,detail){
+  workflowStage=stage;
+  $('workflowTitle').textContent=title||flowLabels[stage]||'İşlem sürüyor';
+  $('workflowDetail').textContent=detail||'';
+  const idx=flowOrder.indexOf(stage);
+  const failed=stage==='failed';
+  document.querySelectorAll('.w-step').forEach(el=>{
+    const i=flowOrder.indexOf(el.dataset.flow);
+    el.classList.toggle('active',!failed&&i===idx);
+    el.classList.toggle('done',!failed&&idx>=0&&i<idx);
+  });
+  $('workflowOrb').classList.toggle('active',stage!=='idle'&&stage!=='record'&&!failed);
+  $('workflowBadge').textContent=failed?'İŞLEM DURDU':(stage==='idle'?'BEKLEMEDE':(stage==='record'?'TAMAMLANDI':'İŞLENİYOR'));
+  $('workflowProgress').style.width=stage==='record'?'100%':(failed?'0%':`${Math.max(0,(idx+1)/flowOrder.length*100)}%`);
+}
+function showScanOverlay(uidText){
+  clearTimeout(scanCloseTimer);
+  if(scanPhotoUrl){URL.revokeObjectURL(scanPhotoUrl);scanPhotoUrl=null;}
+  $('scanPhoto').removeAttribute('src');$('cameraPreview').classList.remove('has-photo');
+  $('scanOverlayUid').textContent='RFID • '+uidText;
+  $('scanOverlayTitle').textContent='Kamera hazırlanıyor…';
+  $('scanOverlayDetail').textContent='Kart doğrulandı. Yaklaşık 3 saniye sonra tek kare fotoğraf alınacak.';
+  $('scanLivePill').textContent='TARAMA BAŞLADI';
+  $('scanOverlay').classList.add('active');$('scanOverlay').setAttribute('aria-hidden','false');
+}
+function updateScanOverlay(title,detail,pill='GÖRÜNTÜ İŞLENİYOR'){
+  $('scanOverlayTitle').textContent=title;$('scanOverlayDetail').textContent=detail;$('scanLivePill').textContent=pill;
+}
+function showCapturedPhoto(blob){
+  if(scanPhotoUrl)URL.revokeObjectURL(scanPhotoUrl);
+  scanPhotoUrl=URL.createObjectURL(blob);
+  $('scanPhoto').src=scanPhotoUrl;
+  $('cameraPreview').classList.add('has-photo');
+  updateScanOverlay('Görüntü başarıyla alındı','Deneyap Kamera karesi ekranda. Bu önizleme 3 saniye sonra animasyonla kapanacak.','FOTOĞRAF ALINDI');
+  scanCloseTimer=setTimeout(closeScanOverlay,3000);
+}
+function closeScanOverlay(){
+  $('scanOverlay').classList.remove('active');$('scanOverlay').setAttribute('aria-hidden','true');
+  clearTimeout(scanCloseTimer);
+  setTimeout(()=>{if(!$('scanOverlay').classList.contains('active')){$('scanPhoto').removeAttribute('src');$('cameraPreview').classList.remove('has-photo');if(scanPhotoUrl){URL.revokeObjectURL(scanPhotoUrl);scanPhotoUrl=null;}}},520);
+}
+async function rejectPending(scan,reason){
+  try{let body=new URLSearchParams({scan,reason:String(reason||'rejected').slice(0,80)});await fetchTimeout(base()+'/reject',{method:'POST',mode:'cors',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()},4500);}catch(e){console.warn('Reject endpoint yanit vermedi:',e.message)}
+}
+function arrayBufferToBase64(buffer){
+  const bytes=new Uint8Array(buffer);let binary='';
+  for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,Math.min(offset+0x8000,bytes.length)));
+  return btoa(binary);
+}
+function extractModelText(payload){
+  const candidateParts=payload?.candidates?.[0]?.content?.parts||[];
+  const candidateText=candidateParts.filter(p=>typeof p?.text==='string'&&!p.thought).map(p=>p.text).join('\n').trim();
+  if(candidateText)return candidateText;
+  if(typeof payload?.text==='string')return payload.text.trim();
+  return '';
+}
+function parseClassification(payload){
+  let raw=extractModelText(payload).trim();
+  if(!raw){
+    const reason=payload?.promptFeedback?.blockReason||payload?.candidates?.[0]?.finishReason||payload?.error?.message||'Model boş yanıt döndürdü.';
+    throw new Error('Gemini yanıt metni boş. Durum: '+reason);
+  }
+  raw=raw.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
+  const first=raw.indexOf('{'),last=raw.lastIndexOf('}');
+  if(first>=0&&last>first)raw=raw.slice(first,last+1);
+  let data;try{data=JSON.parse(raw)}catch{throw new Error('Gemini geçerli JSON döndürmedi: '+raw.slice(0,180))}
+  const material=String(data.material||'').toLowerCase().trim();
+  let confidence=Number(data.confidence);if(confidence<=1)confidence*=100;
+  return {material,confidence,reason:String(data.reason||'')};
+}
+function geminiErrorMessage(status,detail){
+  const clean=String(detail||'').replace(/\s+/g,' ').slice(0,420);
+  if(status===400)return 'Gemini isteği reddedildi (400). Model adı veya istek ayarını kontrol et. '+clean;
+  if(status===401||status===403)return 'Gemini API anahtarı geçersiz veya bu API için yetkili değil (HTTP '+status+'). '+clean;
+  if(status===404)return 'Gemini model adresi bulunamadı (404). Model adını kontrol et. '+clean;
+  if(status===429)return 'Gemini kullanım kotası / istek sınırı (429). Google AI Studio kota ve faturalandırma bilgilerini kontrol et. '+clean;
+  if(status===503||status===500)return 'Gemini sunucusu şu anda yoğun veya geçici hata veriyor (HTTP '+status+'). '+clean;
+  return 'Gemini API HTTP '+status+': '+clean;
+}
+async function geminiGenerate(base64Image){
+  const apiKey=sessionStorage.getItem('ypGeminiApiKey')||'';
+  if(!apiKey)throw new Error('Gemini API anahtarı girilmemiş. Ayarlar bölümünden anahtarı yaz ve kaydet.');
+  const model=(db.config.geminiModel||DEFAULTS.geminiModel).trim();
+  const prompt=`Bu fotoğrafta geri dönüşüm kutusuna bırakılacak nesneyi sınıflandır. Sadece TEK bir nesne net biçimde görünüyorsa karar ver.\nEtiketler:\n- glass: cam şişe veya kavanoz\n- pet: PET içecek/su şişesi; diğer plastikler PET değildir\n- metal: alüminyum/çelik içecek veya gıda kutusu\n- other: kağıt, karton, yiyecek, poşet, başka plastik veya uygun olmayan nesne\n- uncertain: nesne görünmüyor, bulanık, karanlık ya da birden fazla nesne var\nMalzemeyi yalnızca görüntü kanıtına göre seç; emin değilsen uncertain kullan. Yalnızca JSON döndür. material alanına bu beş etiketten sadece BİR tanesini yaz. Örnek biçim: {"material":"glass","confidence":96,"reason":"Cam şişe görünüyor"}. confidence 0-100 arası sayı olmalı.`;
+  const body={
+    contents:[{role:'user',parts:[{text:prompt},{inlineData:{mimeType:'image/jpeg',data:base64Image}}]}],
+    generationConfig:{temperature:0,maxOutputTokens:192,responseMimeType:'application/json',responseJsonSchema:{type:'object',properties:{material:{type:'string',enum:['glass','pet','metal','other','uncertain']},confidence:{type:'number'},reason:{type:'string'}},required:['material','confidence','reason']}}
+  };
+  const url=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  let lastError=null;
+  for(let attempt=0;attempt<2;attempt++){
+    try{
+      setWorkflow('ai',attempt===0?'Gemini fotoğrafı inceliyor':'Gemini bağlantısı yeniden deneniyor',attempt===0?'Görüntü hızlı sınıflandırma modeline gönderildi. Yanıt bekleniyor…':'Geçici sunucu/kota yanıtı alındı. Bir kez daha deneniyor…');
+      const response=await fetchTimeout(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':apiKey},body:JSON.stringify(body)},22000);
+      if(!response.ok){const text=await response.text().catch(()=> '');let detail=text;try{const j=JSON.parse(text);detail=j.error?.message||text}catch{};const err=new Error(geminiErrorMessage(response.status,detail));err.status=response.status;throw err;}
+      const payload=await response.json();
+      const finish=payload?.candidates?.[0]?.finishReason;
+      if(finish==='MAX_TOKENS')throw new Error('Gemini yanıtı token sınırında kesildi. Modelin JSON yanıtı tamamlanamadı.');
+      return parseClassification(payload);
+    }catch(error){
+      lastError=error;
+      const transient=error.status===429||error.status===500||error.status===503;
+      if(attempt===0&&transient){await new Promise(resolve=>setTimeout(resolve,1200));continue;}
+      throw error;
+    }
+  }
+  throw lastError||new Error('Gemini yanıt vermedi.');
+}
+async function classifyImageWithGemini(base64Image){
+  const result=await geminiGenerate(base64Image);
+  if(!MATERIALS.includes(result.material))throw new Error(`Uygun atık tanınmadı (${result.material||'belirsiz'}). ${result.reason}`);
+  if(!Number.isFinite(result.confidence)||result.confidence<75||result.confidence>100)throw new Error(`Sınıflandırma güveni düşük (%${fmt(result.confidence||0)}). Nesneyi kameraya daha net gösterip tekrar okut.`);
+  return result;
+}
+async function captureAndClassify(scan,elapsedMs){
+  const remaining=Math.max(0,3000-n(elapsedMs,0));
+  setWorkflow('camera','RFID doğrulandı • kamera hazırlanıyor',remaining>0?`Fotoğrafın kart okutulduktan 3 saniye sonra alınması için ${fmt(remaining/1000,1)} saniye bekleniyor.`:'3 saniyelik bekleme tamamlandı; kamera karesi alınıyor.');
+  updateScanOverlay('Kamera nesneyi kadraja alıyor…',remaining>0?`Fotoğraf ${fmt(remaining/1000,1)} saniye içinde çekilecek. Lütfen nesneyi kamera önünde sabit tut.`:'Fotoğraf yakalama başlatılıyor.','KAMERA HAZIR');
+  if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining));
+  updateScanOverlay('Fotoğraf çekiliyor…','Deneyap Kart 1A üzerinden tek JPEG görüntüsü alınıyor.','FOTOĞRAF ÇEKİLİYOR');
+  const response=await fetchTimeout(cameraBase()+'/capture?_='+Date.now(),{mode:'cors'},15000);
+  if(!response.ok)throw new Error('Deneyap Kamera görüntü veremedi (HTTP '+response.status+'). /status ve /capture adreslerini kontrol et.');
+  const type=(response.headers.get('content-type')||'').toLowerCase();
+  if(!type.includes('image/jpeg'))throw new Error('Kamera /capture adresi JPEG fotoğraf döndürmedi. Gelen tür: '+(type||'bilinmiyor'));
+  const blob=await response.blob();
+  if(blob.size<1000)throw new Error('Kamera fotoğrafı boş veya eksik geldi ('+blob.size+' bayt).');
+  showCapturedPhoto(blob);
+  setWorkflow('ai','Fotoğraf alındı • Gemini analizine geçiliyor',`Kamera ${fmt(blob.size/1024,1)} KB JPEG görüntü gönderdi. Yapay zekâ sınıflandırması başlıyor.`);
+  const buffer=await blob.arrayBuffer();
+  const base64Image=arrayBufferToBase64(buffer);
+  return await classifyImageWithGemini(base64Image);
+}
+async function poll(){
+  if(!pollEnabled||requestBusy)return;
+  try{
+    const r=await fetchTimeout(base()+'/status?_='+Date.now(),{mode:'cors'},4500);
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const s=await r.json();
+    if(s.wifiConnected===false)throw new Error('Wemos Wi-Fi bağlantısı kesilmiş.');
+    if(s.state==='box_full')showConnection(true,'Ana Wemos bağlı • KUTU DOLU — IR sensörü engel algıladı, kapak kilitli');
+    else showConnection(true,`Ana Wemos bağlı • ${stateText(s.state)}${s.objectDetected?' • Engel algılandı':''}`);
+    if(s.state==='waiting'&&s.uid&&s.scanId)await approveScan(s);
+    else if(s.state==='ready'&&workflowStage!=='idle'&&workflowStage!=='record')setWorkflow('idle','Sistem hazır — RFID kartı bekleniyor','Son işlem tamamlandı veya bekleyen işlem bulunmuyor. Yeni kart okutulabilir.');
+    else if(s.state==='open')setWorkflow('lid','Kapak açık','Servo kapağı açtı. Beş saniyelik bırakma süresi devam ediyor.');
+    else if(s.state==='closing')setWorkflow('lid','Kapak kapanıyor','Servo kapağı kapalı konuma getiriyor.');
+  }catch(e){showConnection(false,'Ana Wemos erişilemiyor. IP ve aynı Wi-Fi ağını kontrol et. '+e.message);}
+}
+function stateText(s){return ({ready:'Kart bekliyor',waiting:'Yapay zekâ kontrolü bekleniyor',open:'Kapak açık',closing:'Kapak kapanıyor',box_full:'Kutu dolu'})[s]||'Durum bilinmiyor'}
+async function approveScan(s){
+  const scan=String(s.scanId);
+  if(requestBusy||seen.has(scan)||attemptedScans.has(scan))return;
+  attemptedScans.add(scan);if(attemptedScans.size>100)attemptedScans.delete(attemptedScans.values().next().value);
+  const person=db.people.find(p=>p.active!==false&&uid(p.uid)===uid(s.uid));
+  requestBusy=true;
+  showScanOverlay(uid(s.uid));
+  setWorkflow('card','RFID kartı algılandı',`Kart UID: ${uid(s.uid)}. Kayıtlı katılımcı ve işlem kimliği doğrulanıyor.`);
+  try{
+    if(!person){await rejectPending(scan,'unregistered_card');closeScanOverlay();setWorkflow('failed','Kayıtsız kart • işlem durduruldu','Bu UID katılımcı listesinde bulunamadı. Kart sahibini Katılımcılar bölümüne ekle.');toast('Kayıtsız RFID kartı: '+uid(s.uid)+'. Katılımcılara UID ekle.');return;}
+    const classification=await captureAndClassify(scan,s.waitingElapsedMs);
+    const material=classification.material,settings=materialSettings(material);
+    setWorkflow('decision',`${MATERIAL_LABELS[material]} tespit edildi`,`Gemini güveni %${fmt(classification.confidence)}. ${classification.reason||'Malzeme sınıfı onaylandı.'} • Beklenen puan: +${fmt(settings.points,2)}`);
+    updateScanOverlay(`${MATERIAL_LABELS[material]} algılandı`,`Güven: %${fmt(classification.confidence)}. Kapak onayı gönderiliyor.`, 'SINIFLANDIRMA TAMAM');
+    setWorkflow('lid','Ana kontrol kartından kapak onayı isteniyor','Wemos IR sensörünü tekrar kontrol edecek. Engel yoksa servo kapağı açacak.');
+    const body=new URLSearchParams({scan,material});
+    const r=await fetchTimeout(base()+'/authorize',{method:'POST',mode:'cors',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()},9000);
+    let authorization={};try{authorization=await r.json()}catch{}
+    if(!r.ok||authorization.ok!==true){
+      const msg=authorization.reason==='object_detected'?'IR sensörü engel algıladı: kapak açılmadı ve puan verilmedi.':authorization.reason==='scan_expired'?'İşlem süresi doldu; kartı yeniden okut.':'Wemos kapak onayı başarısız: '+(authorization.reason||r.status);
+      setWorkflow('failed','Kapak açılmadı • puan verilmedi',msg);toast(msg);showConnection(true,msg);return;
+    }
+    if(seen.has(scan))return;
+    seen.add(scan);
+    const weightGrams=n(settings.grams,0),points=n(settings.points,0);
+    db.logs.unshift({id:id(),personId:person.id,personName:person.name,uid:uid(s.uid),material,items:1,bottles:material==='pet'?1:0,weightGrams,points,confidence:classification.confidence,aiReason:classification.reason,createdAt:new Date().toISOString(),scanId:scan});
+    db.logs=db.logs.slice(0,10000);save();renderAll();
+    setWorkflow('record','İşlem başarılı • puan kaydedildi',`${person.name} için ${MATERIAL_LABELS[material]} kaydı eklendi. +${fmt(points,2)} puan. Kapak 5 saniye açık kalacak.`);
+    toast(`${person.name}: ${MATERIAL_LABELS[material]} kabul edildi • +${fmt(points,2)} puan • Kapak 5 sn açık`);
+  }catch(e){
+    await rejectPending(scan,'camera_or_gemini_error');
+    setWorkflow('failed','İşlem tamamlanamadı • kapak açılmadı',e.message);
+    toast('Atık kabul edilmedi: '+e.message);
+  }finally{requestBusy=false;}
+}
+function renderChart(){
+  const canvas = $('mainChart');
+  const ctx = canvas ? canvas.getContext('2d') : null;
+  if (!ctx) return;
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(320, rect.width);
+  const height = Math.max(250, rect.height);
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const data = peopleActive()
+    .map(person => ({ name: person.name, value: Math.max(0, chartValue(person)) }))
+    .filter(item => item.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 8);
+
+  $('chartCaption').textContent = (db.config.chartType === 'doughnut' ? 'Daire' : 'Sütun') + ' • ' + chartLabel();
+  $('chartLegend').textContent = data.length
+    ? data.map(item => `${item.name}: ${fmt(item.value, 2)}`).join('   •   ')
+    : 'Grafik için başarılı işlem ve katılımcı kayıtları bekleniyor.';
+
+  if (!data.length) {
+    ctx.fillStyle = '#82968a';
+    ctx.font = '14px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.fillText('Henüz gösterilecek veri yok', width / 2, height / 2);
+    return;
+  }
+
+  if (db.config.chartType === 'doughnut') {
+    const sum = data.reduce((total, item) => total + item.value, 0);
+    const cx = width / 2;
+    const cy = height / 2;
+    const outer = Math.min(width, height) * 0.34;
+    const inner = outer * 0.58;
+    const colors = ['#087c4b', '#18a873', '#62c58c', '#a2d8b0', '#4b9ab5', '#9b8bd5', '#e1aa4d', '#d57d6a'];
+    let angle = -Math.PI / 2;
+    data.forEach((item, index) => {
+      const next = angle + (item.value / sum) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outer, angle, next);
+      ctx.arc(cx, cy, inner, next, angle, true);
+      ctx.closePath();
+      ctx.fillStyle = colors[index % colors.length];
+      ctx.shadowColor = '#184c3420';
+      ctx.shadowBlur = 10;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      angle = next;
+    });
+    ctx.fillStyle = '#15392b';
+    ctx.textAlign = 'center';
+    ctx.font = '800 22px Segoe UI';
+    ctx.fillText(fmt(sum, 2), cx, cy - 2);
+    ctx.font = '12px Segoe UI';
+    ctx.fillStyle = '#688073';
+    ctx.fillText(chartLabel(), cx, cy + 20);
+    return;
+  }
+
+  const left = 48, right = 18, top = 18, bottom = 48;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const maxValue = Math.max(...data.map(item => item.value)) * 1.18 || 1;
+  ctx.strokeStyle = '#e6eee8';
+  ctx.lineWidth = 1;
+  ctx.font = '10px Segoe UI';
+  ctx.fillStyle = '#7c9084';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const y = top + (plotHeight * i / 4);
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(width - right, y);
+    ctx.stroke();
+    ctx.fillText(fmt(maxValue * (1 - i / 4), 1), left - 8, y + 3);
+  }
+  const slot = plotWidth / data.length;
+  const barWidth = Math.min(54, slot * 0.58);
+  data.forEach((item, index) => {
+    const barHeight = item.value / maxValue * plotHeight;
+    const x = left + slot * index + (slot - barWidth) / 2;
+    const y = top + plotHeight - barHeight;
+    const gradient = ctx.createLinearGradient(0, y, 0, y + barHeight);
+    gradient.addColorStop(0, '#25bd7a');
+    gradient.addColorStop(1, '#087c4b');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.roundRect(x, y, barWidth, barHeight, 8);
+    ctx.fill();
+    ctx.fillStyle = '#315545';
+    ctx.textAlign = 'center';
+    ctx.font = '10px Segoe UI';
+    const shortName = item.name.length > 9 ? item.name.slice(0, 8) + '…' : item.name;
+    ctx.fillText(shortName, x + barWidth / 2, height - 25);
+    ctx.font = 'bold 10px Segoe UI';
+    ctx.fillText(fmt(item.value, 1), x + barWidth / 2, Math.max(12, y - 6));
+  });
+}
+function renderMetrics(){
+  const total=countFor(),weight=totalWeightGrams()/1000;
+  $('mBottles').textContent=fmt(total);$('mWeight').textContent=mass(weight);$('mCo2').textContent=carbon(petCo2Kg());$('mPoints').textContent=fmt(totalPoints(),2);
+  $('mGlass').textContent=fmt(countFor(null,'glass'));$('mPet').textContent=fmt(countFor(null,'pet'));$('mMetal').textContent=fmt(countFor(null,'metal'));
+}
+function renderLeaderboard(){
+  const a=peopleActive().map(p=>({p,total:countFor(p.id),glass:countFor(p.id,'glass'),pet:countFor(p.id,'pet'),metal:countFor(p.id,'metal'),pts:totalPoints(p.id)})).sort((x,y)=>y.pts-x.pts||y.total-x.total).slice(0,7);
+  $('leaderboard').innerHTML=a.length?a.map((x,i)=>`<div class="rank-row"><span class="rank">${i+1}</span><div><strong>${esc(x.p.name)}</strong><div class="muted">Cam ${fmt(x.glass)} • PET ${fmt(x.pet)} • Metal ${fmt(x.metal)}</div></div><b>${fmt(x.pts,2)} puan</b></div>`).join(''):'<div class="empty">Henüz katılımcı yok.</div>';
+}
+function renderRecent(){
+  const a=db.logs.slice(0,7);
+  $('recent').innerHTML=a.length?a.map(x=>`<div class="activity-row"><span class="muted">${new Date(x.createdAt).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'})}</span><div><strong>${esc(x.personName||'Katılımcı')}</strong><div class="muted">${MATERIAL_LABELS[materialOf(x)]} • UID ${esc(x.uid||'—')}</div></div><b>+${fmt(x.points,2)} puan</b></div>`).join(''):'<div class="empty">Henüz işlem yok.</div>';
+}
+function chartValue(p){const m=db.config.chartMetric;if(m==='points')return totalPoints(p.id);if(m==='co2')return petCo2Kg(p.id);if(m==='weight')return totalWeightGrams(p.id)/1000;return countFor(p.id)}
+function chartLabel(){return ({bottles:'Atık adedi',points:'Yeşil puan',co2:'Tahmini PET CO₂ (kg)',weight:'Toplam atık ağırlığı (kg)'})[db.config.chartMetric]||'Atık adedi'}
+function renderPeople(){
+  const q=$('searchPeople').value.toLocaleLowerCase('tr-TR');
+  const rows=db.people.filter(p=>(p.name+' '+p.number+' '+p.uid).toLocaleLowerCase('tr-TR').includes(q));
+  $('peopleRows').innerHTML=rows.map(p=>`<tr><td class="person">${esc(p.name)}${p.active===false?' (arşiv)':''}</td><td>${esc(p.number||'—')}</td><td class="uid">${esc(uid(p.uid))}</td><td>${fmt(countFor(p.id,'glass'))}</td><td>${fmt(countFor(p.id,'pet'))}</td><td>${fmt(countFor(p.id,'metal'))}</td><td>${fmt(countFor(p.id))}</td><td>${fmt(totalPoints(p.id),2)}</td><td><button class="btn secondary" data-edit="${esc(p.id)}">Düzenle</button> <button class="btn danger" data-archive="${esc(p.id)}">Arşivle</button></td></tr>`).join('');
+  $('peopleEmpty').style.display=rows.length?'none':'block';
+}
+function renderImpactOptions(){let v=$('impactPerson').value;$('impactPerson').innerHTML='<option value="">Kişi seç…</option>'+db.people.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');if(db.people.some(p=>p.id===v))$('impactPerson').value=v;renderImpact()}
+function renderImpact(){
+  const p=db.people.find(p=>p.id===$('impactPerson').value);$('impactEmpty').style.display=p?'none':'block';$('impactPanel').style.display=p?'block':'none';if(!p)return;
+  const glass=countFor(p.id,'glass'),pet=countFor(p.id,'pet'),metal=countFor(p.id,'metal'),total=glass+pet+metal,w=totalWeightGrams(p.id)/1000,c=petCo2Kg(p.id),pts=totalPoints(p.id);
+  $('impactName').textContent=p.name+' — Doğa katkı raporu';$('iWeight').textContent=mass(w);$('iCo2').textContent=carbon(c);$('iPoints').textContent=fmt(pts,2);$('iBottles').textContent=fmt(total);
+  $('impactStory').textContent=total?`${p.name}, ${fmt(glass)} cam, ${fmt(pet)} PET ve ${fmt(metal)} metal olmak üzere toplam ${fmt(total)} atık teslim etti. Tahmini toplam ağırlık ${mass(w)}. PET için hesaplanan tahmini CO₂ değeri ${carbon(c)}. Toplam Yeşil Puanı ${fmt(pts,2)}. Ağırlıklar ayarlardaki parça başı yaklaşık değerlerdir.`:`${p.name} için henüz onaylanmış atık kaydı bulunmuyor.`;
+  const logs=db.logs.filter(x=>x.personId===p.id).slice(0,20);
+  $('impactHistory').innerHTML=logs.length?logs.map(x=>`<div class="activity-row"><span class="muted">${new Date(x.createdAt).toLocaleString('tr-TR')}</span><strong>${MATERIAL_LABELS[materialOf(x)]} • ${fmt(logWeightGrams(x),0)} g</strong><b>+${fmt(x.points,2)} puan</b></div>`).join(''):'<div class="empty">İşlem geçmişi yok.</div>';
+}
+function renderAll(){renderMetrics();renderLeaderboard();renderRecent();renderPeople();renderImpactOptions();renderChart()}
+function modalOpen(p=null){$('personForm').reset();$('personId').value=p?.id||'';$('modalTitle').textContent=p?'Katılımcıyı düzenle':'Katılımcı ekle';if(p){$('personName').value=p.name;$('personNumber').value=p.number||'';$('personUid').value=uid(p.uid)}$('personModal').classList.add('open')}
+function modalClose(){$('personModal').classList.remove('open')}
+function normaliseUrl(value,label){let v=String(value||'').trim();if(!v)throw new Error(label+' adresini gir.');if(!/^https?:\/\//i.test(v))v='http://'+v;let u;try{u=new URL(v)}catch{throw new Error(label+' adresi geçerli değil.')}return u.origin}
+async function testGeminiApi(){
+  const key=$('geminiApiKey').value.trim()||sessionStorage.getItem('ypGeminiApiKey')||'';
+  if(!key){$('geminiTestResult').className='notice error';$('geminiTestResult').textContent='Önce Gemini API anahtarını gir.';return;}
+  const model=$('geminiModel').value.trim()||DEFAULTS.geminiModel;
+  $('geminiTest').disabled=true;$('geminiTest').textContent='Test ediliyor…';
+  $('geminiTestResult').className='notice warn';$('geminiTestResult').textContent=`${model} modeli ile kısa bir test isteği gönderiliyor…`;
+  const started=performance.now();
+  try{
+    const url=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const response=await fetchTimeout(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts:[{text:'Yalnızca şu JSON nesnesini döndür: {"ok":true}'}]}],generationConfig:{temperature:0,maxOutputTokens:32,responseMimeType:'application/json'}})},15000);
+    const text=await response.text();
+    if(!response.ok){let detail=text;try{detail=JSON.parse(text).error?.message||text}catch{};throw new Error(geminiErrorMessage(response.status,detail));}
+    let payload;try{payload=JSON.parse(text)}catch{throw new Error('Gemini HTTP 200 döndürdü ancak yanıt JSON olarak okunamadı.');}
+    if(!extractModelText(payload))throw new Error('Gemini HTTP 200 döndürdü ancak model yanıt metni boş. Model veya API yanıtı incelenmeli.');
+    const ms=((performance.now()-started)/1000).toFixed(1);
+    sessionStorage.setItem('ypGeminiApiKey',key);db.config.geminiModel=model;save();
+    $('geminiTestResult').className='notice';$('geminiTestResult').textContent=`Bağlantı başarılı. ${model} ${ms} saniyede gerçek bir model yanıtı verdi. Görüntü sınıflandırma testi için hazır.`;
+  }catch(e){$('geminiTestResult').className='notice error';$('geminiTestResult').textContent='Gemini test başarısız: '+e.message;}
+  finally{$('testGemini').disabled=false;$('testGemini').textContent="Gemini API'yi test et";}
+}
+function saveAiSettings(){
+  try{
+    db.config.deviceUrl=normaliseUrl($('deviceUrl').value,'Ana ESP32');
+    db.config.cameraUrl=normaliseUrl($('cameraUrl').value,'Deneyap Kamera');
+    const model=$('geminiModel').value.trim();if(!model)throw new Error('Gemini model adını gir.');db.config.geminiModel=model;
+    const key=$('geminiApiKey').value.trim();if(key)sessionStorage.setItem('ypGeminiApiKey',key);
+    save();$('deviceUrl').value=db.config.deviceUrl;$('deviceUrlTop').value=db.config.deviceUrl;$('cameraUrl').value=db.config.cameraUrl;
+    toast('Bağlantı ve Gemini ayarları kaydedildi.');return true;
+  }catch(e){toast(e.message);return false}
+}
+function connect(source){
+  if(source==='deviceUrlTop'){$('deviceUrl').value=$('deviceUrlTop').value;}
+  if(!saveAiSettings())return;
+  pollEnabled=true;showConnection(false,'Ana Wemos ve Deneyap Kart ayrı ayrı kontrol ediliyor…');showCameraConnection(false,false,'Bağlantı kontrol ediliyor…');
+  poll();hardwareCheck();
+  if(pollTimer)clearInterval(pollTimer);pollTimer=setInterval(()=>{poll();},1400);
+  if(healthTimer)clearInterval(healthTimer);healthTimer=setInterval(()=>{if(pollEnabled)hardwareCheck();},9000);
+}
+function cfgFill(){
+  $('deviceUrl').value=db.config.deviceUrl;$('deviceUrlTop').value=db.config.deviceUrl;$('cameraUrl').value=db.config.cameraUrl;
+  $('geminiModel').value=db.config.geminiModel||DEFAULTS.geminiModel;
+  $('geminiApiKey').placeholder=sessionStorage.getItem('ypGeminiApiKey')?'Bu sekme oturumunda bir anahtar kayıtlı; değiştirmek için yenisini gir.':'Gemini API anahtarını buraya gir';
+  $('glassGrams').value=db.config.materials.glass.grams;$('glassPoints').value=db.config.materials.glass.points;
+  $('petGrams').value=db.config.materials.pet.grams;$('petPoints').value=db.config.materials.pet.points;
+  $('metalGrams').value=db.config.materials.metal.grams;$('metalPoints').value=db.config.materials.metal.points;
+  $('co2PerKg').value=db.config.co2PerKg;
+}
+function showPage(name){document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===name));document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+name));if(name==='home')renderChart();if(name==='impact')renderImpact()}
+$('personForm').addEventListener('submit',e=>{e.preventDefault();let pid=$('personId').value,name=$('personName').value.trim(),number=$('personNumber').value.trim(),card=uid($('personUid').value);if(!name||card.length<4){toast('Ad soyad ve geçerli UID gerekli.');return}if(db.people.some(p=>uid(p.uid)===card&&p.id!==pid)){toast('Bu UID başka bir kişiye kayıtlı.');return}if(pid){let p=db.people.find(x=>x.id===pid);p.name=name;p.number=number;p.uid=card;p.active=true}else db.people.push({id:id(),name,number,uid:card,active:true});save();modalClose();renderAll();toast('Katılımcı kaydedildi.')});
+$('peopleRows').addEventListener('click',e=>{let a=e.target.closest('[data-edit]'),b=e.target.closest('[data-archive]');if(a){let p=db.people.find(x=>x.id===a.dataset.edit);if(p)modalOpen(p)}if(b){let p=db.people.find(x=>x.id===b.dataset.archive);if(p&&confirm(p.name+' arşivlensin mi?')){p.active=false;save();renderAll()}}});
+$('addPerson').onclick=()=>modalOpen();$('closeModal').onclick=modalClose;$('cancelModal').onclick=modalClose;$('personModal').onclick=e=>{if(e.target===$('personModal'))modalClose()};document.addEventListener('keydown',e=>{if(e.key==='Escape')modalClose()});
+document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>showPage(b.dataset.page));document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>showPage(b.dataset.goto));$('searchPeople').oninput=renderPeople;$('impactPerson').onchange=renderImpact;
+$('connectTop').onclick=()=>connect('deviceUrlTop');$('connectSettings').onclick=()=>connect('deviceUrl');$('testGemini').onclick=testGeminiApi;$('rerunDiagnostics').onclick=async()=>{if(!pollEnabled){toast('Önce bağlantı adreslerini kaydedip bağlan.');return}toast('Wemos ve Deneyap sağlık raporu alınıyor…');await hardwareCheck()};
+$('clearGeminiKey').onclick=()=>{sessionStorage.removeItem('ypGeminiApiKey');$('geminiApiKey').value='';toast('Gemini API anahtarı bu oturumdan temizlendi.')};
+$('saveCalc').onclick=()=>{
+  const values={glass:{grams:n($('glassGrams').value,-1),points:n($('glassPoints').value,-1)},pet:{grams:n($('petGrams').value,-1),points:n($('petPoints').value,-1)},metal:{grams:n($('metalGrams').value,-1),points:n($('metalPoints').value,-1)}};
+  const co2v=n($('co2PerKg').value,-1);
+  for(const [key,v] of Object.entries(values)){if(v.grams<=0||v.grams>5000||v.points<0||v.points>10000){toast(`${MATERIAL_LABELS[key]} ağırlık veya puan değerini kontrol et.`);return}}
+  if(co2v<0||co2v>20){toast('PET CO₂ katsayısını kontrol et.');return}
+  db.config.materials=values;db.config.co2PerKg=co2v;save();renderAll();toast('Cam, PET ve metal puanları kaydedildi. Eski kayıtların puanları değişmedi.');
+};
+$('saveChart').onclick=()=>{db.config.chartType=$('chartType').value;db.config.chartMetric=$('chartMetric').value;save();renderChart();toast('Grafik görünümü kaydedildi.')};
+$('exportBackup').onclick=()=>{let blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='yesil-puan-yedek.json';a.click();URL.revokeObjectURL(u)};
+$('importBackup').onclick=()=>$('backupFile').click();$('backupFile').onchange=async e=>{let f=e.target.files?.[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!Array.isArray(x.people)||!Array.isArray(x.logs)||!x.config)throw Error('Yedek biçimi geçersiz');if(!confirm('Mevcut panel verileri değiştirilecek. Devam edilsin mi?'))return;db={config:{...DEFAULTS,...x.config,materials:{glass:{...DEFAULTS.materials.glass,...(x.config?.materials?.glass||{})},pet:{...DEFAULTS.materials.pet,...(x.config?.materials?.pet||{})},metal:{...DEFAULTS.materials.metal,...(x.config?.materials?.metal||{})}}},people:x.people,logs:x.logs,seen:Array.isArray(x.seen)?x.seen:[]};seen.clear();db.seen.forEach(v=>seen.add(v));save();cfgFill();renderAll();toast('Yedek yüklendi')}catch(err){toast('Yedek açılamadı: '+err.message)}finally{e.target.value=''}};
+window.addEventListener('resize',()=>renderChart());cfgFill();renderAll();localChecks();showConnection(false,'Bilgisayar ve ana Wemos aynı Wi-Fi ağında olmalı. Bağlantı düğmesine basınca iki cihaz ayrı ayrı kontrol edilir.');showCameraConnection(false,false,'Henüz test edilmedi.');setWorkflow('idle',flowLabels.idle,'Kart okutulduğunda adımlar ve anlık açıklamalar bu alanda güncellenecek.');window.addEventListener('beforeunload',()=>{if(pollTimer)clearInterval(pollTimer);if(healthTimer)clearInterval(healthTimer);clearTimeout(scanCloseTimer);if(scanPhotoUrl)URL.revokeObjectURL(scanPhotoUrl)});
+})();
+</script></body></html>
