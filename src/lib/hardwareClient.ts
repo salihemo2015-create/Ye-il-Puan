@@ -4,7 +4,14 @@ interface LocalRequestInit extends RequestInit {
   targetAddressSpace?: 'local' | 'private' | 'public';
 }
 
-export type WemosMachineState = 'ready' | 'waiting' | 'open' | 'closing' | 'box_full' | 'rejected';
+export type WemosMachineState =
+  | 'ready'
+  | 'waiting'
+  | 'open'
+  | 'closing'
+  | 'box_full'
+  | 'testing'
+  | 'rejected';
 
 export interface WemosStatusResponse {
   device: string;
@@ -16,7 +23,14 @@ export interface WemosStatusResponse {
   objectDetected: boolean;
   irBlocked: boolean;
   irRaw: number | null;
+  irActiveLevel: 'LOW' | 'HIGH';
+  irUnstable: boolean;
   waitingElapsedMs: number;
+  petAttached: boolean | null;
+  glassAttached: boolean | null;
+  metalAttached: boolean | null;
+  lastPwmCommand: string;
+  lastError: string;
   ip: string;
   rssi: number | null;
   uptimeMs: number | null;
@@ -31,22 +45,30 @@ export interface WemosDiagnosticsResponse {
     gpio: number;
     raw: string | number;
     rawLevel: string;
+    activeLevel: 'LOW' | 'HIGH';
     detectedVotes: number | null;
     sampleCount: number | null;
     blocked: boolean;
     objectDetected: boolean;
+    unstable: boolean;
+    flipCount: number | null;
     detail: string;
   };
   servos: {
     ok: boolean;
     verified: boolean;
+    hz: number;
+    minUs: number;
+    maxUs: number;
     detail: string;
-    pet: { gpio: number; pwmAttached: boolean; verified: boolean };
-    glass: { gpio: number; pwmAttached: boolean; verified: boolean };
-    metal: { gpio: number; pwmAttached: boolean; verified: boolean };
+    pet: { gpio: 13; pwmAttached: boolean; verified: boolean };
+    glass: { gpio: 17; pwmAttached: boolean; verified: boolean };
+    metal: { gpio: 4; pwmAttached: boolean; verified: boolean };
   };
   leds: { ok: boolean; verified: boolean; detail: string; greenGpio: number; redGpio: number };
   buzzer: { ok: boolean; verified: boolean; detail: string; gpio: number };
+  lastPwmCommand: string;
+  lastError: string;
 }
 
 export interface DeneyapStatusResponse {
@@ -64,6 +86,17 @@ export interface CameraTestResult {
   imageEndpointVerified: boolean;
   statusMessage: string;
   previewDataUrl?: string;
+}
+
+export interface ServoTestResult {
+  ok: boolean;
+  material: MaterialType;
+  servoGpio: 13 | 17 | 4;
+  angle: number;
+  closedAngle: number;
+  durationMs: number;
+  verified: false;
+  note: string;
 }
 
 export function normalizeBaseUrl(rawIpOrUrl: string): string {
@@ -110,10 +143,22 @@ export function buildCameraEndpointUrl(
   return withCacheBuster ? appendCacheBuster(built) : built;
 }
 
-export function servoGpioForMaterial(material: MaterialType): 13 | 32 | 33 {
-  if (material === 'pet') return 13;
-  if (material === 'glass') return 32;
-  return 33;
+export function servoGpioForMaterial(material: MaterialType): 13 | 17 | 4 {
+  switch (material) {
+    case 'pet':
+      return 13;
+    case 'glass':
+      return 17;
+    case 'metal':
+      return 4;
+  }
+}
+
+export function servoPinLabel(gpio: number): string {
+  if (gpio === 13) return 'GPIO13 (IO13)';
+  if (gpio === 17) return 'GPIO17 (IO17)';
+  if (gpio === 4) return 'GPIO4 (A1)';
+  return `GPIO${gpio}`;
 }
 
 export function normalizeWemosStatus(rawInput: unknown): WemosStatusResponse {
@@ -124,6 +169,7 @@ export function normalizeWemosStatus(rawInput: unknown): WemosStatusResponse {
   else if (rawState === 'open' || rawState === 'authorized') state = 'open';
   else if (rawState === 'closing') state = 'closing';
   else if (rawState === 'box_full') state = 'box_full';
+  else if (rawState === 'testing') state = 'testing';
   else if (rawState === 'rejected') state = 'rejected';
 
   const objectDetected = Boolean(raw.objectDetected ?? raw.irBlocked);
@@ -132,8 +178,10 @@ export function normalizeWemosStatus(rawInput: unknown): WemosStatusResponse {
   const waitingVal = Number(raw.waitingElapsedMs);
   const uptimeVal = Number(raw.uptimeMs);
 
+  const optBool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+
   return {
-    device: typeof raw.device === 'string' && raw.device ? raw.device : 'wemos-d1-r32',
+    device: typeof raw.device === 'string' && raw.device ? raw.device : 'yesil-puan-wemos-r32',
     wifiConnected: raw.wifiConnected !== false,
     state,
     rawState,
@@ -142,7 +190,14 @@ export function normalizeWemosStatus(rawInput: unknown): WemosStatusResponse {
     objectDetected,
     irBlocked: objectDetected,
     irRaw: Number.isFinite(irRawVal) ? irRawVal : null,
+    irActiveLevel: String(raw.irActiveLevel || 'LOW').toUpperCase() === 'HIGH' ? 'HIGH' : 'LOW',
+    irUnstable: Boolean(raw.irUnstable),
     waitingElapsedMs: Number.isFinite(waitingVal) && waitingVal >= 0 ? waitingVal : 0,
+    petAttached: optBool(raw.petAttached),
+    glassAttached: optBool(raw.glassAttached),
+    metalAttached: optBool(raw.metalAttached),
+    lastPwmCommand: typeof raw.lastPwmCommand === 'string' ? raw.lastPwmCommand : '',
+    lastError: typeof raw.lastError === 'string' ? raw.lastError : '',
     ip: typeof raw.ip === 'string' ? raw.ip : '',
     rssi: Number.isFinite(rssiVal) ? rssiVal : null,
     uptimeMs: Number.isFinite(uptimeVal) ? uptimeVal : null,
@@ -172,17 +227,30 @@ export function normalizeWemosDiagnostics(rawInput: unknown): WemosDiagnosticsRe
   const rfidOk = Boolean(rfid.ok);
   const irBlocked = Boolean(irSrc.objectDetected ?? irSrc.blocked);
   const irOk = irSrc.ok !== undefined ? Boolean(irSrc.ok) : true;
-  const servoOk = servoSingle.ok !== undefined ? Boolean(servoSingle.ok) : true;
-  const servoVerified = servoSingle.verified === true;
+  const irActiveLevel =
+    String(irSrc.activeLevel || 'LOW').toUpperCase() === 'HIGH' ? 'HIGH' : 'LOW';
+  const irUnstable = Boolean(irSrc.unstable);
+  const irFlipCount = Number.isFinite(Number(irSrc.flipCount)) ? Number(irSrc.flipCount) : null;
 
-  const mapLegacyServo = (key: 'pet' | 'glass' | 'metal', defaultGpio: number) => {
+  const mapServoEntry = <G extends 13 | 17 | 4>(key: 'pet' | 'glass' | 'metal', fixedGpio: G) => {
     const sub = asRec(servosLegacy[key]);
+    const hasSub = Object.keys(sub).length > 0;
+    const pwmAttached = hasSub
+      ? Boolean(sub.pwmAttached)
+      : servoSingle.ok !== undefined
+        ? Boolean(servoSingle.ok)
+        : false;
     return {
-      gpio: Number.isFinite(Number(sub.gpio)) ? Number(sub.gpio) : defaultGpio,
-      pwmAttached: sub.pwmAttached !== undefined ? Boolean(sub.pwmAttached) : servoOk,
-      verified: sub.verified !== undefined ? Boolean(sub.verified) : servoVerified,
+      gpio: fixedGpio,
+      pwmAttached,
+      verified: sub.verified === true && servoSingle.verified === true,
     };
   };
+
+  const pet = mapServoEntry('pet', 13);
+  const glass = mapServoEntry('glass', 17);
+  const metal = mapServoEntry('metal', 4);
+  const allAttached = pet.pwmAttached && glass.pwmAttached && metal.pwmAttached;
 
   return {
     wifi: {
@@ -190,7 +258,12 @@ export function normalizeWemosDiagnostics(rawInput: unknown): WemosDiagnosticsRe
       connected: wifi.connected !== undefined ? Boolean(wifi.connected) : wifiOk,
       ip: typeof wifi.ip === 'string' ? wifi.ip : '',
       rssi: Number.isFinite(Number(wifi.rssi)) ? Number(wifi.rssi) : null,
-      detail: typeof wifi.detail === 'string' && wifi.detail ? wifi.detail : wifiOk ? 'Ana kart Wi-Fi erişilebilir.' : 'Wi-Fi yanıt vermedi.',
+      detail:
+        typeof wifi.detail === 'string' && wifi.detail
+          ? wifi.detail
+          : wifiOk
+            ? 'Ana kart Wi-Fi erişilebilir.'
+            : 'Wi-Fi yanıt vermedi.',
     },
     rfid: {
       ok: rfidOk,
@@ -208,42 +281,52 @@ export function normalizeWemosDiagnostics(rawInput: unknown): WemosDiagnosticsRe
       ok: irOk,
       gpio: Number.isFinite(Number(irSrc.pin ?? irSrc.gpio)) ? Number(irSrc.pin ?? irSrc.gpio) : 14,
       raw:
-        typeof irSrc.rawLevel === 'string'
-          ? irSrc.rawLevel
-          : irSrc.raw !== undefined
-            ? (irSrc.raw as string | number)
+        irSrc.raw !== undefined
+          ? (irSrc.raw as string | number)
+          : typeof irSrc.rawLevel === 'string'
+            ? irSrc.rawLevel
             : '—',
-      rawLevel: String(irSrc.rawLevel ?? irSrc.raw ?? '—'),
+      rawLevel: String(irSrc.rawLevel ?? (irSrc.raw === 0 ? 'LOW' : irSrc.raw === 1 ? 'HIGH' : '—')),
+      activeLevel: irActiveLevel,
       detectedVotes: Number.isFinite(Number(irSrc.detectedVotes)) ? Number(irSrc.detectedVotes) : null,
       sampleCount: Number.isFinite(Number(irSrc.sampleCount)) ? Number(irSrc.sampleCount) : null,
       blocked: irBlocked,
       objectDetected: irBlocked,
+      unstable: irUnstable,
+      flipCount: irFlipCount,
       detail: typeof irSrc.detail === 'string' ? irSrc.detail : '',
     },
     servos: {
-      ok: servoOk,
-      verified: servoVerified,
+      ok: servoSingle.ok !== undefined ? Boolean(servoSingle.ok) : allAttached,
+      verified: false,
+      hz: Number.isFinite(Number(servoSingle.hz)) ? Number(servoSingle.hz) : 50,
+      minUs: Number.isFinite(Number(servoSingle.minUs)) ? Number(servoSingle.minUs) : 500,
+      maxUs: Number.isFinite(Number(servoSingle.maxUs)) ? Number(servoSingle.maxUs) : 2400,
       detail:
         typeof servoSingle.detail === 'string' && servoSingle.detail
           ? servoSingle.detail
-          : 'PWM kanalı hazır — mekanik hareket gözle kontrol edilmeli.',
-      pet: mapLegacyServo('pet', 13),
-      glass: mapLegacyServo('glass', 32),
-      metal: mapLegacyServo('metal', 33),
+          : allAttached
+            ? '3 servo PWM kanalı hazır — fiziksel hareket gözle kontrol edilmeli.'
+            : 'Bir veya daha fazla servo PWM bağlantısı yok.',
+      pet,
+      glass,
+      metal,
     },
     leds: {
       ok: leds.ok !== undefined ? Boolean(leds.ok) : true,
       verified: leds.verified === true,
       detail: typeof leds.detail === 'string' ? leds.detail : '',
-      greenGpio: Number.isFinite(Number(ledBuzzer.greenGpio)) ? Number(ledBuzzer.greenGpio) : 25,
-      redGpio: Number.isFinite(Number(ledBuzzer.redGpio)) ? Number(ledBuzzer.redGpio) : 26,
+      greenGpio: Number.isFinite(Number(ledBuzzer.greenGpio)) ? Number(ledBuzzer.greenGpio) : 26,
+      redGpio: Number.isFinite(Number(ledBuzzer.redGpio)) ? Number(ledBuzzer.redGpio) : 16,
     },
     buzzer: {
       ok: buzzer.ok !== undefined ? Boolean(buzzer.ok) : true,
       verified: buzzer.verified === true,
       detail: typeof buzzer.detail === 'string' ? buzzer.detail : '',
-      gpio: Number.isFinite(Number(ledBuzzer.buzzerGpio)) ? Number(ledBuzzer.buzzerGpio) : 27,
+      gpio: Number.isFinite(Number(ledBuzzer.buzzerGpio)) ? Number(ledBuzzer.buzzerGpio) : 25,
     },
+    lastPwmCommand: typeof raw.lastPwmCommand === 'string' ? raw.lastPwmCommand : '',
+    lastError: typeof raw.lastError === 'string' ? raw.lastError : '',
   };
 }
 
@@ -313,7 +396,6 @@ async function localFetch(url: string, init: LocalRequestInit = {}, timeoutMs = 
         } as RequestInit);
       } catch (firstErr) {
         if (firstErr instanceof TypeError && !controller.signal.aborted) {
-          // Some browsers reject unrecognized RequestInit options or OPTIONS PNA headers; retry standard CORS fetch once
           return await fetch(targetUrl, baseInit as RequestInit);
         }
         throw firstErr;
@@ -346,7 +428,6 @@ export async function fetchWemosDiagnostics(wemosIp: string): Promise<WemosDiagn
   if (!res.ok) throw new Error(`Wemos /diagnostics HTTP ${res.status}`);
   const raw = (await res.json()) as Record<string, unknown>;
   const diag = normalizeWemosDiagnostics(raw);
-  // HTTP response from the board proves Wi-Fi reachability if wifi field wasn't explicit false
   if (raw.wifi === undefined) {
     diag.wifi.ok = true;
     diag.wifi.connected = true;
@@ -354,14 +435,50 @@ export async function fetchWemosDiagnostics(wemosIp: string): Promise<WemosDiagn
   return diag;
 }
 
+export async function setWemosIrActiveLevel(
+  wemosIp: string,
+  activeLevel: 'LOW' | 'HIGH'
+): Promise<{ ok: boolean; activeLevel: 'LOW' | 'HIGH'; irRaw: number; objectDetected: boolean }> {
+  const base = normalizeBaseUrl(wemosIp);
+  if (!base) throw new Error('Wemos IP adresi girilmedi.');
+  const form = new URLSearchParams();
+  form.set('activeLevel', activeLevel);
+  const res = await localFetch(
+    `${base}/ir-config`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    },
+    5000
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    activeLevel?: 'LOW' | 'HIGH';
+    irRaw?: number;
+    objectDetected?: boolean;
+    error?: string;
+  };
+  if (!res.ok || data.ok !== true) {
+    throw new Error(data.error || `IR seviyesi güncellenemedi (HTTP ${res.status})`);
+  }
+  return {
+    ok: true,
+    activeLevel: data.activeLevel === 'HIGH' ? 'HIGH' : 'LOW',
+    irRaw: Number(data.irRaw ?? 1),
+    objectDetected: Boolean(data.objectDetected),
+  };
+}
+
 export async function authorizeWemosServo(
   wemosIp: string,
   scanId: string,
   material: MaterialType,
-  calibration?: { openAngle: number; closedAngle: number; openMs: number }
-): Promise<{ ok: boolean; servoGpio: 13 | 32 | 33; note?: string }> {
+  calibration?: { openAngle: number; closedAngle: number; openMs: number; minUs?: number; maxUs?: number }
+): Promise<{ ok: boolean; servoGpio: 13 | 17 | 4; verified: false; note?: string }> {
   const base = normalizeBaseUrl(wemosIp);
   if (!base) throw new Error('Wemos IP adresi girilmedi.');
+  const expectedGpio = servoGpioForMaterial(material);
   const form = new URLSearchParams();
   form.set('scan', scanId);
   form.set('material', material);
@@ -369,6 +486,8 @@ export async function authorizeWemosServo(
     form.set('openAngle', String(calibration.openAngle));
     form.set('closedAngle', String(calibration.closedAngle));
     form.set('openMs', String(calibration.openMs));
+    if (calibration.minUs) form.set('minUs', String(calibration.minUs));
+    if (calibration.maxUs) form.set('maxUs', String(calibration.maxUs));
   }
 
   const res = await localFetch(
@@ -385,27 +504,100 @@ export async function authorizeWemosServo(
     reason?: string;
     error?: string;
     servoGpio?: number;
+    servoAttached?: boolean;
     note?: string;
   };
-  if (!res.ok || data.ok !== true) {
-    if (data.reason === 'object_detected') {
+
+  if (!res.ok || data.ok !== true || data.servoAttached === false) {
+    if (data.reason === 'object_detected' || res.status === 423) {
       throw new Error('IR sensörü engel algıladı: kapak açılmadı ve puan verilmedi.');
     }
-    if (data.reason === 'scan_expired') {
+    if (data.reason === 'servo_not_attached' || data.servoAttached === false || res.status === 503) {
+      throw new Error(
+        `Servo PWM kanalı bağlı değil (${servoPinLabel(expectedGpio)}): puan yazılmadı.`
+      );
+    }
+    if (data.reason === 'scan_expired' || res.status === 409) {
       throw new Error('İşlem süresi doldu; kartı yeniden okutun.');
     }
     throw new Error(
       data.error || data.reason || `Wemos kapak onayı başarısız (HTTP ${res.status})`
     );
   }
-  const gpio =
-    data.servoGpio === 13 || data.servoGpio === 32 || data.servoGpio === 33
-      ? data.servoGpio
-      : servoGpioForMaterial(material);
+
+  const reportedGpio = Number(data.servoGpio);
+  if (Number.isFinite(reportedGpio) && reportedGpio !== expectedGpio) {
+    throw new Error(
+      `Wemos beklenmeyen GPIO (${reportedGpio}) döndürdü; beklenen ${servoPinLabel(expectedGpio)}. Puan yazılmadı.`
+    );
+  }
+
   return {
     ok: true,
-    servoGpio: gpio,
+    servoGpio: expectedGpio,
+    verified: false,
     note: data.note,
+  };
+}
+
+export async function runWemosServoTest(
+  wemosIp: string,
+  material: MaterialType,
+  options?: { closedAngle?: number; openAngle?: number; durationMs?: number }
+): Promise<ServoTestResult> {
+  const base = normalizeBaseUrl(wemosIp);
+  if (!base) throw new Error('Wemos IP adresi girilmedi.');
+  const expectedGpio = servoGpioForMaterial(material);
+  const form = new URLSearchParams();
+  form.set('material', material);
+  form.set('gpio', String(expectedGpio));
+  if (options?.closedAngle !== undefined) form.set('closedAngle', String(options.closedAngle));
+  if (options?.openAngle !== undefined) form.set('openAngle', String(options.openAngle));
+  if (options?.durationMs !== undefined) form.set('durationMs', String(options.durationMs));
+
+  const res = await localFetch(
+    `${base}/servo-test`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    },
+    7000
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    reason?: string;
+    error?: string;
+    servoGpio?: number;
+    angle?: number;
+    closedAngle?: number;
+    durationMs?: number;
+    servoAttached?: boolean;
+    note?: string;
+  };
+
+  if (!res.ok || data.ok !== true || data.servoAttached === false) {
+    if (data.reason === 'object_detected' || res.status === 423) {
+      throw new Error('IR sensörü engel algıladığı için güvenlik gereği servo testi başlatılmadı.');
+    }
+    if (data.reason === 'servo_not_attached' || data.servoAttached === false || res.status === 503) {
+      throw new Error(`${servoPinLabel(expectedGpio)} PWM kanalı bağlı değil; test başarısız.`);
+    }
+    if (data.reason === 'busy_or_blocked' || res.status === 409) {
+      throw new Error(data.error || 'Makine başka bir işlem veya test yürütüyor; lütfen bekleyin.');
+    }
+    throw new Error(data.error || `Servo testi başarısız (HTTP ${res.status})`);
+  }
+
+  return {
+    ok: true,
+    material,
+    servoGpio: expectedGpio,
+    angle: Number(data.angle ?? options?.openAngle ?? 90),
+    closedAngle: Number(data.closedAngle ?? options?.closedAngle ?? 0),
+    durationMs: Number(data.durationMs ?? options?.durationMs ?? 1200),
+    verified: false,
+    note: data.note || 'PWM test komutu gönderildi; fiziksel hareket gözle kontrol edilmeli.',
   };
 }
 
@@ -438,7 +630,6 @@ export async function fetchDeneyapStatus(
   if (ct.includes('application/json')) {
     return normalizeDeneyapStatus(await res.json());
   }
-  // HTML-only camera sketch without /status JSON still responds HTTP 200
   return {
     ok: true,
     wifiConnected: true,
@@ -542,7 +733,6 @@ export async function testDeneyapCamera(params: {
     };
   }
 
-  // Step 1: Query /status (like reference HTML's hardwareCheck)
   let statusInfo: DeneyapStatusResponse | null = null;
   let statusError: string | null = null;
   try {
@@ -572,7 +762,6 @@ export async function testDeneyapCamera(params: {
     };
   }
 
-  // Step 2: Verify JPEG /capture frame directly with cache buster & 12s timeout
   try {
     const { blob } = await fetchSingleCameraBlob(base, params.capturePath || '/capture', 12000);
     const { dataUrl } = await blobToDataUrl(blob);
@@ -628,7 +817,7 @@ export async function captureFrameFromDeneyap(params: {
             return { base64, mimeType: 'image/jpeg', dataUrl, sizeBytes: Math.round(base64.length * 0.75) };
           }
         } catch {
-          // CORS-tainted MJPEG stream; automatically fall back to /capture endpoint below
+          // CORS-tainted MJPEG stream; fallback to /capture below
         }
       }
     }
@@ -638,7 +827,6 @@ export async function captureFrameFromDeneyap(params: {
     throw new Error('Tarayıcı önizleme modunda otomatik kamera yakalama yapılamaz; JPEG veya MJPEG modunu seçin.');
   }
 
-  // Single-shot /capture with one automatic retry for ESP32 DMA/buffer hiccups
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {

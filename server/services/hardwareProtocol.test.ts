@@ -8,6 +8,7 @@ import {
   normalizeWemosDiagnostics,
   normalizeWemosStatus,
   servoGpioForMaterial,
+  servoPinLabel,
 } from '../../src/lib/hardwareClient';
 
 test('normalizeBaseUrl and buildCameraEndpointUrl validate schemes and handle port/path suffixes', () => {
@@ -73,28 +74,51 @@ test('normalizeWemosDiagnostics prevents undefined crashes across both firmware 
       ok: true,
       pin: 14,
       rawLevel: 'HIGH',
+      activeLevel: 'HIGH',
       detectedVotes: 0,
-      sampleCount: 5,
+      sampleCount: 7,
+      unstable: true,
+      flipCount: 4,
       objectDetected: false,
       detail: 'Engel yok',
     },
+    servos: {
+      ok: false,
+      pet: { gpio: 13, pwmAttached: true },
+      glass: { gpio: 17, pwmAttached: false },
+      metal: { gpio: 4, pwmAttached: true },
+    },
+    lastPwmCommand: 'TEST CAM GPIO17 -> 90deg',
+    lastError: 'CAM servo PWM bagli degil',
   });
   assert.equal(htmlFormat.wifi.ok, true);
   assert.equal(htmlFormat.lcd.address, '0x27');
   assert.equal(htmlFormat.rfid.version, '0x92');
   assert.equal(htmlFormat.ir.gpio, 14);
   assert.equal(htmlFormat.ir.rawLevel, 'HIGH');
+  assert.equal(htmlFormat.ir.activeLevel, 'HIGH');
+  assert.equal(htmlFormat.ir.unstable, true);
+  assert.equal(htmlFormat.ir.flipCount, 4);
   assert.equal(htmlFormat.ir.detectedVotes, 0);
   assert.equal(htmlFormat.servos.pet.gpio, 13);
-  assert.equal(htmlFormat.servos.glass.gpio, 32);
-  assert.equal(htmlFormat.servos.metal.gpio, 33);
+  assert.equal(htmlFormat.servos.pet.pwmAttached, true);
+  assert.equal(htmlFormat.servos.glass.gpio, 17);
+  assert.equal(htmlFormat.servos.glass.pwmAttached, false);
+  assert.equal(htmlFormat.servos.metal.gpio, 4);
+  assert.equal(htmlFormat.servos.metal.pwmAttached, true);
+  assert.equal(htmlFormat.servos.verified, false);
+  assert.equal(htmlFormat.lastPwmCommand, 'TEST CAM GPIO17 -> 90deg');
+  assert.equal(htmlFormat.lastError, 'CAM servo PWM bagli degil');
 
   const emptySafe = normalizeWemosDiagnostics({});
   assert.equal(emptySafe.ir.gpio, 14);
-  assert.equal(emptySafe.servos.glass.gpio, 32);
+  assert.equal(emptySafe.servos.glass.gpio, 17);
   assert.equal(servoGpioForMaterial('pet'), 13);
-  assert.equal(servoGpioForMaterial('glass'), 32);
-  assert.equal(servoGpioForMaterial('metal'), 33);
+  assert.equal(servoGpioForMaterial('glass'), 17);
+  assert.equal(servoGpioForMaterial('metal'), 4);
+  assert.equal(servoPinLabel(13), 'GPIO13 (IO13)');
+  assert.equal(servoPinLabel(17), 'GPIO17 (IO17)');
+  assert.equal(servoPinLabel(4), 'GPIO4 (A1)');
 });
 
 test('normalizeDeneyapStatus parses Wi-Fi and camera readiness accurately', () => {

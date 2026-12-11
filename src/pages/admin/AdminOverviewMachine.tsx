@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Camera,
   CheckCircle2,
   Cpu,
@@ -11,6 +12,7 @@ import {
   Square,
   Upload,
   Wifi,
+  Wrench,
   XCircle,
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -26,6 +28,9 @@ import {
   fetchWemosDiagnostics,
   fetchWemosStatus,
   rejectWemosScan,
+  runWemosServoTest,
+  servoPinLabel,
+  setWemosIrActiveLevel,
   testDeneyapCamera,
   type WemosDiagnosticsResponse,
   type WemosStatusResponse,
@@ -96,6 +101,15 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
   // Manuel fotoğraf testi (donanım olmadan Gemini doğrulama)
   const [manualTestBusy, setManualTestBusy] = useState(false);
   const [manualTestResult, setManualTestResult] = useState<string | null>(null);
+
+  // Bağımsız 3 Servo Test Sistemi & IR aktif seviye kontrolü
+  const [servoTestBusy, setServoTestBusy] = useState<MaterialType | null>(null);
+  const [servoTestFeedback, setServoTestFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    timestamp: string;
+  } | null>(null);
+  const [irConfigBusy, setIrConfigBusy] = useState(false);
 
   const busyRef = useRef(false);
   const manualBusyRef = useRef(false);
@@ -252,7 +266,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
         // 5. İlgili Servo Açma
         setStage('servo');
         setStageNote(
-          `GPIO${cls.servoGpio} (${materialLabel(cls.material as MaterialType)}) PWM komutu gönderiliyor...`
+          `${servoPinLabel(cls.servoGpio || 13)} (${materialLabel(cls.material as MaterialType)}) PWM komutu gönderiliyor...`
         );
         const servoRes = await authorizeWemosServo(
           cfg.wemos_ip,
@@ -265,7 +279,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
           }
         );
 
-        // 6. Veritabanı ve Puan Yazma (yalnızca Wemos 200 OK sonrası)
+        // 6. Veritabanı ve Puan Yazma (yalnızca Wemos 200 OK ve servoAttach doğrulaması sonrası)
         setStage('database');
         setStageNote('Puan defteri, görevler ve rozetler güncelleniyor...');
         const completion = await api.post<{ pointsAwarded: number; newBalance: number }>(
@@ -275,12 +289,17 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
             userId: resolved.userId,
             material: cls.material,
             confidence: cls.confidence,
-            verificationNote: servoRes.note || 'PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli',
+            servoAuthorized: servoRes.ok,
+            servoGpio: servoRes.servoGpio,
+            irBlocked: false,
+            verificationNote:
+              servoRes.note ||
+              `${servoPinLabel(servoRes.servoGpio)} PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli`,
           }
         );
 
         setStageNote(
-          `Tamamlandı! ${resolved.fullName} +${completion.pointsAwarded} puan kazandı (GPIO${servoRes.servoGpio} PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli).`
+          `Tamamlandı! ${resolved.fullName} +${completion.pointsAwarded} puan kazandı (${servoPinLabel(servoRes.servoGpio)} PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli).`
         );
         stageHoldUntilRef.current = Date.now() + 5000;
         loadServerData(true);
@@ -650,6 +669,63 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
     }
   };
 
+  const handleIndependentServoTest = async (material: MaterialType) => {
+    if (!config?.wemos_ip.trim()) {
+      setServoTestFeedback({
+        ok: false,
+        message: 'Önce Donanım / IP Ayarları sekmesinden Wemos D1 R32 IP adresini kaydedin.',
+        timestamp: new Date().toLocaleTimeString('tr-TR'),
+      });
+      return;
+    }
+    setServoTestBusy(material);
+    setServoTestFeedback(null);
+    try {
+      const res = await runWemosServoTest(config.wemos_ip, material, {
+        closedAngle: config.servo_closed_angle,
+        openAngle: config.servo_open_angle,
+        durationMs: 1200,
+      });
+      setServoTestFeedback({
+        ok: true,
+        message: `${servoPinLabel(res.servoGpio)} (${materialLabel(material)}) test PWM komutu gönderildi (${res.closedAngle}° → ${res.angle}°, ${res.durationMs} ms). Fiziksel hareket gözle kontrol edilmeli; öğrenci puanı/veritabanı etkilenmedi.`,
+        timestamp: new Date().toLocaleTimeString('tr-TR'),
+      });
+      const [st, diag] = await Promise.all([
+        fetchWemosStatus(config.wemos_ip).catch(() => null),
+        fetchWemosDiagnostics(config.wemos_ip).catch(() => null),
+      ]);
+      if (st) setWemosStatus(st);
+      if (diag) setWemosDiagnostics(diag);
+    } catch (err) {
+      setServoTestFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Servo testi başarısız oldu.',
+        timestamp: new Date().toLocaleTimeString('tr-TR'),
+      });
+    } finally {
+      setServoTestBusy(null);
+    }
+  };
+
+  const handleToggleIrActiveLevel = async (nextLevel: 'LOW' | 'HIGH') => {
+    if (!config?.wemos_ip.trim()) return;
+    setIrConfigBusy(true);
+    try {
+      await setWemosIrActiveLevel(config.wemos_ip, nextLevel);
+      const [st, diag] = await Promise.all([
+        fetchWemosStatus(config.wemos_ip).catch(() => null),
+        fetchWemosDiagnostics(config.wemos_ip).catch(() => null),
+      ]);
+      if (st) setWemosStatus(st);
+      if (diag) setWemosDiagnostics(diag);
+    } catch (err) {
+      setWemosError(err instanceof Error ? err.message : 'IR aktif seviyesi güncellenemedi.');
+    } finally {
+      setIrConfigBusy(false);
+    }
+  };
+
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error && !overview) return <ErrorBanner message={error} onRetry={() => loadServerData(false)} />;
   if (!overview || !config) return null;
@@ -815,12 +891,18 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {(
               [
-                { mat: 'pet', gpio: 13, title: 'PET Haznesi', color: '#347FCB' },
-                { mat: 'glass', gpio: 32, title: 'Cam Haznesi', color: '#1A9B8A' },
-                { mat: 'metal', gpio: 33, title: 'Metal Haznesi', color: '#77838D' },
+                { mat: 'pet', gpio: 13, pinText: 'GPIO 13 (IO13)', title: 'PET Haznesi', color: '#347FCB' },
+                { mat: 'glass', gpio: 17, pinText: 'GPIO 17 (IO17)', title: 'Cam Haznesi', color: '#1A9B8A' },
+                { mat: 'metal', gpio: 4, pinText: 'GPIO 4 (A1)', title: 'Metal Haznesi', color: '#77838D' },
               ] as const
             ).map((sv) => {
               const isSelected = activeServoGpio === sv.gpio;
+              const attached =
+                sv.mat === 'pet'
+                  ? wemosDiagnostics?.servos.pet.pwmAttached
+                  : sv.mat === 'glass'
+                    ? wemosDiagnostics?.servos.glass.pwmAttached
+                    : wemosDiagnostics?.servos.metal.pwmAttached;
               return (
                 <div
                   key={sv.gpio}
@@ -828,21 +910,73 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
                     isSelected ? 'bg-[#E8F5EC] border-[#29B56F]' : 'bg-[#F5F8F5] border-[#DCE7DE]'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                     <span className="text-xs font-bold text-[#19372A]">{sv.title}</span>
-                    <span className="font-mono-tabular text-[11px] font-semibold" style={{ color: sv.color }}>
-                      GPIO {sv.gpio}
+                    <span className="font-mono-tabular text-[11px] font-semibold whitespace-nowrap" style={{ color: sv.color }}>
+                      {sv.pinText}
                     </span>
                   </div>
                   <div className="text-xs font-semibold text-[#19372A]">
-                    {isSelected ? 'PWM Açma Komutu Gönderildi' : 'Kapalı Konum'}
+                    {isSelected
+                      ? 'PWM Açma Komutu Gönderildi'
+                      : wemosDiagnostics
+                        ? attached
+                          ? 'PWM Hazır · Kapalı'
+                          : 'PWM Bağlantısı Yok'
+                        : 'Test Edilmedi'}
                   </div>
                   <div className="text-[11px] text-[#718277] mt-0.5">
-                    {isSelected ? 'Fiziksel hareket gözle kontrol edilmeli' : `Açı: ${config.servo_closed_angle}°`}
+                    {isSelected ? 'Fiziksel hareket gözle kontrol edilmeli' : `Kapalı Açı: ${config.servo_closed_angle}°`}
                   </div>
                 </div>
               );
             })}
+          </div>
+
+          {/* Bağımsız Servo Test Sistemi (Puan / Öğrenci Veritabanından Tamamen İzole) */}
+          <div className="p-3.5 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#19372A]">
+                <Wrench className="w-3.5 h-3.5 text-[#178653]" />
+                Bağımsız Servo Test Sistemi
+              </div>
+              <span className="text-[11px] text-[#718277]">
+                Öğrenci puanı veya veritabanı kaydı oluşturmaz
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  { mat: 'pet' as const, label: 'PET Servo Testi — GPIO13' },
+                  { mat: 'glass' as const, label: 'CAM Servo Testi — GPIO17' },
+                  { mat: 'metal' as const, label: 'METAL Servo Testi — GPIO4 (A1)' },
+                ]
+              ).map((btn) => (
+                <button
+                  key={btn.mat}
+                  type="button"
+                  disabled={servoTestBusy !== null}
+                  onClick={() => handleIndependentServoTest(btn.mat)}
+                  className="px-2.5 py-2 rounded-xl bg-white hover:bg-[#E8F5EC] border border-[#DCE7DE] text-[#123E2C] text-[11px] font-semibold transition-colors disabled:opacity-60 text-center whitespace-nowrap"
+                >
+                  {servoTestBusy === btn.mat ? 'PWM Testi Gönderiliyor...' : btn.label}
+                </button>
+              ))}
+            </div>
+            {servoTestFeedback && (
+              <div
+                className={`p-2.5 rounded-lg border text-xs ${
+                  servoTestFeedback.ok
+                    ? 'bg-[#E8F5EC] border-[#29B56F]/40 text-[#19372A]'
+                    : 'bg-[#D95757]/10 border-[#D95757]/40 text-[#9B2C2C]'
+                }`}
+              >
+                <span className="font-mono-tabular text-[11px] opacity-75 mr-1.5">
+                  [{servoTestFeedback.timestamp}]
+                </span>
+                {servoTestFeedback.message}
+              </div>
+            )}
           </div>
 
           {lastClassification && (
@@ -987,67 +1121,227 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
 
       {/* Donanım Sağlık Raporu + Malzeme Dağılımı */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-6 bg-white border border-[#DCE7DE] rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#178653]" />
-            <h2 className="font-display text-base font-bold text-[#19372A]">Donanım Sağlık Raporu</h2>
+        <div className="lg:col-span-7 bg-white border border-[#DCE7DE] rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-[#178653]" />
+              <h2 className="font-display text-base font-bold text-[#19372A]">Donanım Sağlık Raporu (15 Bileşen)</h2>
+            </div>
+            {wemosDiagnostics && (
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="text-[#718277]">IR Aktif Seviye:</span>
+                {(['LOW', 'HIGH'] as const).map((lvl) => {
+                  const current = wemosDiagnostics.ir.activeLevel === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      disabled={irConfigBusy}
+                      onClick={() => handleToggleIrActiveLevel(lvl)}
+                      className={`px-2 py-0.5 rounded-md font-mono-tabular font-semibold border transition-colors ${
+                        current
+                          ? 'bg-[#178653] text-white border-[#178653]'
+                          : 'bg-[#F5F8F5] text-[#19372A] border-[#DCE7DE] hover:bg-[#E8F5EC]'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
+          {wemosDiagnostics?.ir.unstable && (
+            <div className="p-2.5 rounded-xl bg-[#E9A23B]/15 border border-[#E9A23B]/40 flex items-start gap-2 text-[11px] text-[#19372A]">
+              <AlertTriangle className="w-4 h-4 text-[#B47412] shrink-0 mt-0.5" />
+              <span>
+                IR sensör sinyali kararsız ({wemosDiagnostics.ir.flipCount ?? 0} değişim/pencere). Kablo gevşekliği veya aktif seviye ({wemosDiagnostics.ir.activeLevel}) ayarını kontrol edin.
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-            <div className="p-3 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE]">
-              <div className="font-semibold">MFRC522 RFID (SPI)</div>
-              <div className="text-[#718277] mt-0.5 font-mono-tabular">
-                {wemosDiagnostics
-                  ? `Sürüm: ${wemosDiagnostics.rfid.version} (${wemosDiagnostics.rfid.ok ? 'OK' : 'Kontrol'})`
-                  : 'Bağlantı bekleniyor'}
-              </div>
-              {wemosDiagnostics?.rfid.detail && (
-                <div className="text-[11px] text-[#718277] mt-0.5">{wemosDiagnostics.rfid.detail}</div>
-              )}
-            </div>
-            <div className="p-3 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE]">
-              <div className="font-semibold">LCD I2C (GPIO 21/22)</div>
-              <div className="text-[#718277] mt-0.5">
-                {wemosDiagnostics
-                  ? wemosDiagnostics.lcd.ok
-                    ? `Hazır (${wemosDiagnostics.lcd.address})`
-                    : 'Yanıt yok'
-                  : 'Bağlantı bekleniyor'}
-              </div>
-              {wemosDiagnostics?.lcd.detail && (
-                <div className="text-[11px] text-[#718277] mt-0.5">{wemosDiagnostics.lcd.detail}</div>
-              )}
-            </div>
-            <div className="p-3 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE]">
-              <div className="font-semibold">IR Sensör (GPIO 14)</div>
-              <div className="text-[#718277] mt-0.5 font-mono-tabular">
-                {wemosDiagnostics
-                  ? `Ham: ${String(wemosDiagnostics.ir.rawLevel)}${
-                      wemosDiagnostics.ir.detectedVotes !== null && wemosDiagnostics.ir.sampleCount !== null
-                        ? ` · ${wemosDiagnostics.ir.detectedVotes}/${wemosDiagnostics.ir.sampleCount}`
-                        : ''
-                    } (${wemosDiagnostics.ir.objectDetected ? 'ENGEL VAR' : 'Açık'})`
-                  : 'Bağlantı bekleniyor'}
-              </div>
-              <div className="text-[11px] text-[#E9A23B] mt-1">
-                Tek ortak sensör; 3 hazne doluluğu bağımsız olarak henüz izlenmiyor.
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE]">
-              <div className="font-semibold">3 Servo PWM Kanalları</div>
-              <div className="text-[#718277] mt-0.5">
-                {wemosDiagnostics
-                  ? `PET(13): ${wemosDiagnostics.servos.pet.pwmAttached ? 'Hazır' : 'Yok'} · Cam(32): ${wemosDiagnostics.servos.glass.pwmAttached ? 'Hazır' : 'Yok'} · Metal(33): ${wemosDiagnostics.servos.metal.pwmAttached ? 'Hazır' : 'Yok'}`
-                  : 'Bağlantı bekleniyor'}
-              </div>
-              <div className="text-[11px] text-[#718277] mt-1">
-                {wemosDiagnostics?.servos.detail || 'PWM kanalı hazır — mekanik hareket gözle kontrol edilmeli (verified: false)'}
-              </div>
-            </div>
+            {(
+              [
+                {
+                  title: '1. Wemos Wi-Fi',
+                  state:
+                    wemosReachable === 'ok' && wemosDiagnostics?.wifi.connected
+                      ? 'connected'
+                      : wemosReachable === 'error'
+                        ? 'disconnected'
+                        : 'untested',
+                  value: wemosDiagnostics?.wifi.ip
+                    ? `${wemosDiagnostics.wifi.ip}${wemosDiagnostics.wifi.rssi !== null ? ` (${wemosDiagnostics.wifi.rssi} dBm)` : ''}`
+                    : config.wemos_ip || 'IP yok',
+                },
+                {
+                  title: '2. MFRC522 RFID',
+                  state: wemosDiagnostics
+                    ? wemosDiagnostics.rfid.ok
+                      ? 'connected'
+                      : 'disconnected'
+                    : 'untested',
+                  value: wemosDiagnostics
+                    ? `Sürüm ${wemosDiagnostics.rfid.version} · SPI(5/18/19/23/27)`
+                    : 'Bağlantı testi bekleniyor',
+                },
+                {
+                  title: '3. LCD I2C (16x2)',
+                  state: wemosDiagnostics
+                    ? wemosDiagnostics.lcd.ok
+                      ? 'connected'
+                      : 'disconnected'
+                    : 'untested',
+                  value: wemosDiagnostics
+                    ? `${wemosDiagnostics.lcd.address} · SDA21/SCL22`
+                    : 'Bağlantı testi bekleniyor',
+                },
+                {
+                  title: '4. IR Sensör (GPIO 14)',
+                  state: wemosDiagnostics
+                    ? wemosDiagnostics.ir.ok
+                      ? 'connected'
+                      : 'disconnected'
+                    : 'untested',
+                  value: wemosDiagnostics
+                    ? `${wemosDiagnostics.ir.objectDetected ? 'ENGEL VAR' : 'Açık'}${wemosDiagnostics.ir.unstable ? ' · Kararsız' : ''}`
+                    : 'Bağlantı testi bekleniyor',
+                },
+                {
+                  title: '5. IR Ham / Aktif Seviye',
+                  state: wemosDiagnostics ? 'connected' : 'untested',
+                  value: wemosDiagnostics
+                    ? `Ham: ${wemosDiagnostics.ir.rawLevel} (${wemosDiagnostics.ir.detectedVotes ?? 0}/${wemosDiagnostics.ir.sampleCount ?? 7}) · Aktif: ${wemosDiagnostics.ir.activeLevel}`
+                    : 'Varsayılan Aktif: LOW',
+                },
+                {
+                  title: '6. PET Servo (GPIO13)',
+                  state: wemosDiagnostics
+                    ? wemosDiagnostics.servos.pet.pwmAttached
+                      ? 'connected'
+                      : 'disconnected'
+                    : 'untested',
+                  value: wemosDiagnostics
+                    ? wemosDiagnostics.servos.pet.pwmAttached
+                      ? 'PWM Hazır (Gözle test edilmedi)'
+                      : 'PWM Bağlantısı Yok'
+                    : 'Test Edilmedi',
+                },
+                {
+                  title: '7. CAM Servo (GPIO17)',
+                  state: wemosDiagnostics
+                    ? wemosDiagnostics.servos.glass.pwmAttached
+                      ? 'connected'
+                      : 'disconnected'
+                    : 'untested',
+                  value: wemosDiagnostics
+                    ? wemosDiagnostics.servos.glass.pwmAttached
+                      ? 'PWM Hazır (Gözle test edilmedi)'
+                      : 'PWM Bağlantısı Yok'
+                    : 'Test Edilmedi',
+                },
+                {
+                  title: '8. METAL Servo (GPIO4/A1)',
+                  state: wemosDiagnostics
+                    ? wemosDiagnostics.servos.metal.pwmAttached
+                      ? 'connected'
+                      : 'disconnected'
+                    : 'untested',
+                  value: wemosDiagnostics
+                    ? wemosDiagnostics.servos.metal.pwmAttached
+                      ? 'PWM Hazır (Gözle test edilmedi)'
+                      : 'PWM Bağlantısı Yok'
+                    : 'Test Edilmedi',
+                },
+                {
+                  title: '9. PWM Frekans / Aralık',
+                  state: wemosDiagnostics ? 'connected' : 'untested',
+                  value: wemosDiagnostics
+                    ? `${wemosDiagnostics.servos.hz} Hz · ${wemosDiagnostics.servos.minUs}–${wemosDiagnostics.servos.maxUs} µs`
+                    : '50 Hz · 500–2400 µs',
+                },
+                {
+                  title: '10. Yeşil / Kırmızı LED',
+                  state: 'untested',
+                  value: `GPIO${wemosDiagnostics?.leds.greenGpio ?? 26} / GPIO${wemosDiagnostics?.leds.redGpio ?? 16} · Gözle kontrol edilmeli`,
+                },
+                {
+                  title: '11. Buzzer (Timer 3)',
+                  state: 'untested',
+                  value: `GPIO${wemosDiagnostics?.buzzer.gpio ?? 25} · Ses gözle kontrol edilmeli`,
+                },
+                {
+                  title: '12. Deneyap Kart 1A Kamera',
+                  state: cameraState.verified
+                    ? 'connected'
+                    : cameraState.cameraReady
+                      ? 'connected'
+                      : cameraState.reachable
+                        ? 'disconnected'
+                        : 'untested',
+                  value: cameraState.message,
+                },
+                {
+                  title: '13. Son PWM Komutu',
+                  state: wemosStatus?.lastPwmCommand || wemosDiagnostics?.lastPwmCommand ? 'connected' : 'untested',
+                  value: wemosStatus?.lastPwmCommand || wemosDiagnostics?.lastPwmCommand || 'Henüz komut yok',
+                },
+                {
+                  title: '14. Son Tarama & Durum',
+                  state: wemosStatus ? 'connected' : 'untested',
+                  value: wemosStatus
+                    ? `${wemosStatus.state} · ${wemosStatus.scanId || lastScanId || '—'}`
+                    : 'Bağlantı bekleniyor',
+                },
+                {
+                  title: '15. Son Donanım Hatası',
+                  state:
+                    wemosStatus?.lastError || wemosDiagnostics?.lastError
+                      ? 'disconnected'
+                      : wemosDiagnostics
+                        ? 'connected'
+                        : 'untested',
+                  value: wemosStatus?.lastError || wemosDiagnostics?.lastError || 'Hata kaydı yok',
+                },
+              ] as const
+            ).map((item, idx) => {
+              const badgeLabel =
+                item.state === 'connected'
+                  ? 'Bağlı'
+                  : item.state === 'disconnected'
+                    ? 'Bağlantı Yok'
+                    : 'Test Edilmedi';
+              const badgeClass =
+                item.state === 'connected'
+                  ? 'bg-[#E8F5EC] text-[#178653] border-[#29B56F]/30'
+                  : item.state === 'disconnected'
+                    ? 'bg-[#D95757]/10 text-[#9B2C2C] border-[#D95757]/30'
+                    : 'bg-white text-[#718277] border-[#DCE7DE]';
+              return (
+                <div
+                  key={item.title}
+                  className={`p-2.5 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE] ${
+                    idx === 14 ? 'sm:col-span-2' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5 mb-1">
+                    <span className="font-semibold text-[#19372A]">{item.title}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${badgeClass}`}>
+                      {badgeLabel}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#718277] font-mono-tabular break-words">
+                    {item.value}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        <div className="lg:col-span-6 bg-white border border-[#DCE7DE] rounded-2xl p-5">
+        <div className="lg:col-span-5 bg-white border border-[#DCE7DE] rounded-2xl p-5">
           <div className="flex items-center gap-2 mb-3">
             <Activity className="w-4 h-4 text-[#178653]" />
             <h2 className="font-display text-base font-bold text-[#19372A]">Toplam Malzeme Dağılımı</h2>

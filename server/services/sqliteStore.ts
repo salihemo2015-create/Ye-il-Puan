@@ -1757,7 +1757,7 @@ export class SqliteStore {
       estimated_co2e_avoided_g: r.estimated_co2e_avoided_g != null ? Number(r.estimated_co2e_avoided_g) : null,
       co2_factor_id: r.co2_factor_id ? String(r.co2_factor_id) : null,
       confidence: Number(r.confidence),
-      servo_gpio: Number(r.servo_gpio) as 13 | 32 | 33,
+      servo_gpio: Number(r.servo_gpio) as 13 | 17 | 4,
       device_id: String(r.device_id),
       verification_note: String(r.verification_note),
       created_at: String(r.created_at),

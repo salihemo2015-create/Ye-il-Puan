@@ -168,6 +168,120 @@ test('Auth, RBAC, CSRF and full RFID-to-scan workflow enforce security boundarie
   });
   assert.equal(rejectLowConf.status, 400);
 
+  // 9b. Unattached servo, mismatched GPIO, or IR obstruction must NEVER award points
+  const rejectNoServo = await fetch(`${baseUrl}/api/admin/scans/complete`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminCookie,
+      'X-Requested-With': 'yesilpuan-app',
+    },
+    body: JSON.stringify({
+      scanId: 'scan-route-1',
+      userId: resolveJson.userId,
+      material: 'glass',
+      confidence: 91,
+      servoAuthorized: false,
+      servoGpio: 17,
+      irBlocked: false,
+    }),
+  });
+  assert.equal(rejectNoServo.status, 400);
+
+  const rejectWrongGpio = await fetch(`${baseUrl}/api/admin/scans/complete`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminCookie,
+      'X-Requested-With': 'yesilpuan-app',
+    },
+    body: JSON.stringify({
+      scanId: 'scan-route-1',
+      userId: resolveJson.userId,
+      material: 'glass',
+      confidence: 91,
+      servoAuthorized: true,
+      servoGpio: 32,
+      irBlocked: false,
+    }),
+  });
+  assert.equal(rejectWrongGpio.status, 400);
+
+  const rejectIrBlocked = await fetch(`${baseUrl}/api/admin/scans/complete`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminCookie,
+      'X-Requested-With': 'yesilpuan-app',
+    },
+    body: JSON.stringify({
+      scanId: 'scan-route-1',
+      userId: resolveJson.userId,
+      material: 'glass',
+      confidence: 91,
+      servoAuthorized: true,
+      servoGpio: 17,
+      irBlocked: true,
+    }),
+  });
+  assert.equal(rejectIrBlocked.status, 423);
+
+  // Student balance must remain 0 after all rejected attempts
+  const dashAfterReject = await fetch(`${baseUrl}/api/student/dashboard`, {
+    headers: { Authorization: `Bearer ${regJson.access_token}` },
+  });
+  const dashAfterRejectJson = (await dashAfterReject.json()) as { summary: { balance: number } };
+  assert.equal(dashAfterRejectJson.summary.balance, 0);
+
+  // Valid completion with GPIO 17 (glass) awards points cleanly and blocks duplicate scanId
+  const completeGlassOk = await fetch(`${baseUrl}/api/admin/scans/complete`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminCookie,
+      'X-Requested-With': 'yesilpuan-app',
+    },
+    body: JSON.stringify({
+      scanId: 'scan-route-1',
+      userId: resolveJson.userId,
+      material: 'glass',
+      confidence: 91,
+      servoAuthorized: true,
+      servoGpio: 17,
+      irBlocked: false,
+    }),
+  });
+  assert.equal(completeGlassOk.status, 201);
+  const completeGlassJson = (await completeGlassOk.json()) as {
+    pointsAwarded: number;
+    newBalance: number;
+    alreadyProcessed: boolean;
+  };
+  assert.ok(completeGlassJson.pointsAwarded > 0);
+  assert.equal(completeGlassJson.alreadyProcessed, false);
+
+  const dupScan = await fetch(`${baseUrl}/api/admin/scans/complete`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminCookie,
+      'X-Requested-With': 'yesilpuan-app',
+    },
+    body: JSON.stringify({
+      scanId: 'scan-route-1',
+      userId: resolveJson.userId,
+      material: 'glass',
+      confidence: 91,
+      servoAuthorized: true,
+      servoGpio: 17,
+      irBlocked: false,
+    }),
+  });
+  assert.equal(dupScan.status, 200);
+  const dupScanJson = (await dupScan.json()) as { alreadyProcessed: boolean; newBalance: number };
+  assert.equal(dupScanJson.alreadyProcessed, true);
+  assert.equal(dupScanJson.newBalance, completeGlassJson.newBalance);
+
   // 10. Public config does NOT expose supabaseUrl or supabaseAnonKey
   const pubCfgRes = await fetch(`${baseUrl}/api/public/config`);
   assert.equal(pubCfgRes.status, 200);

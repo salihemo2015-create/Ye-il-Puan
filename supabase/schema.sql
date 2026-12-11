@@ -133,7 +133,7 @@ create table if not exists public.recycling_events (
   estimated_co2e_avoided_g numeric(12, 2),
   co2_factor_id uuid references public.impact_factors(id) on delete set null,
   confidence numeric(5, 2) not null check (confidence >= 0 and confidence <= 100),
-  servo_gpio integer not null check (servo_gpio in (13, 32, 33)),
+  servo_gpio integer not null check (servo_gpio in (13, 17, 4)),
   device_id text not null default 'default-bin-01',
   verification_note text not null default 'PWM komutu gönderildi; fiziksel hareket gözle kontrol edilmeli',
   created_at timestamptz not null default now()

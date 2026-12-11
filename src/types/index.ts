@@ -88,7 +88,7 @@ export interface RecyclingEvent {
   estimated_co2e_avoided_g: number | null;
   co2_factor_id: string | null;
   confidence: number;
-  servo_gpio: 13 | 32 | 33;
+  servo_gpio: 13 | 17 | 4;
   device_id: string;
   verification_note: string;
   created_at: string;

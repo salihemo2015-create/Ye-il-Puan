@@ -1,15 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Cpu, Play, RefreshCw, Save, Wifi } from 'lucide-react';
+import { AlertTriangle, Camera, Cpu, Play, RefreshCw, Save, Wifi, Wrench } from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton } from '../../components/UiStates';
 import { api, ApiError } from '../../lib/api';
 import {
   buildCameraEndpointUrl,
   fetchSingleCameraBlob,
   fetchWemosDiagnostics,
+  runWemosServoTest,
+  servoPinLabel,
+  setWemosIrActiveLevel,
   testDeneyapCamera,
   type WemosDiagnosticsResponse,
 } from '../../lib/hardwareClient';
-import type { DeviceConfig } from '../../types';
+import { materialLabel } from '../../lib/formatters';
+import type { DeviceConfig, MaterialType } from '../../types';
 
 export const AdminHardwareSettings: React.FC = () => {
   const [config, setConfig] = useState<DeviceConfig | null>(null);
@@ -20,6 +24,9 @@ export const AdminHardwareSettings: React.FC = () => {
 
   const [wemosTestMsg, setWemosTestMsg] = useState<string | null>(null);
   const [wemosDiag, setWemosDiag] = useState<WemosDiagnosticsResponse | null>(null);
+  const [irConfigBusy, setIrConfigBusy] = useState(false);
+  const [servoTestBusy, setServoTestBusy] = useState<MaterialType | null>(null);
+  const [servoTestResult, setServoTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [camTestMsg, setCamTestMsg] = useState<string | null>(null);
   const [camPreviewUrl, setCamPreviewUrl] = useState<string | null>(null);
@@ -150,6 +157,50 @@ export const AdminHardwareSettings: React.FC = () => {
     }
   };
 
+  const handleSetIrLevel = async (level: 'LOW' | 'HIGH') => {
+    if (!config?.wemos_ip.trim()) return;
+    setIrConfigBusy(true);
+    try {
+      await setWemosIrActiveLevel(config.wemos_ip, level);
+      const diag = await fetchWemosDiagnostics(config.wemos_ip);
+      setWemosDiag(diag);
+      setWemosTestMsg(`IR sensör aktif seviyesi ${level} olarak güncellendi.`);
+    } catch (err) {
+      setWemosTestMsg(err instanceof Error ? err.message : 'IR aktif seviyesi değiştirilemedi.');
+    } finally {
+      setIrConfigBusy(false);
+    }
+  };
+
+  const handleServoTest = async (material: MaterialType) => {
+    if (!config?.wemos_ip.trim()) {
+      setServoTestResult({ ok: false, text: 'Önce Wemos D1 R32 IP adresini girin.' });
+      return;
+    }
+    setServoTestBusy(material);
+    setServoTestResult(null);
+    try {
+      const res = await runWemosServoTest(config.wemos_ip, material, {
+        closedAngle: config.servo_closed_angle,
+        openAngle: config.servo_open_angle,
+        durationMs: 1200,
+      });
+      setServoTestResult({
+        ok: true,
+        text: `${servoPinLabel(res.servoGpio)} (${materialLabel(material)}) test PWM komutu gönderildi (${res.closedAngle}° → ${res.angle}°). Fiziksel hareket gözle doğrulanmalıdır (puan/veritabanı yazılmadı).`,
+      });
+      const diag = await fetchWemosDiagnostics(config.wemos_ip).catch(() => null);
+      if (diag) setWemosDiag(diag);
+    } catch (err) {
+      setServoTestResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Servo testi başarısız oldu.',
+      });
+    } finally {
+      setServoTestBusy(null);
+    }
+  };
+
   const handleTestCamera = async () => {
     if (!config) return;
     setCamPreviewUrl(null);
@@ -213,8 +264,8 @@ export const AdminHardwareSettings: React.FC = () => {
       <div className="p-4 rounded-2xl bg-[#E9A23B]/15 border border-[#E9A23B]/40 flex items-start gap-3 text-xs text-[#19372A]">
         <AlertTriangle className="w-4 h-4 text-[#B47412] shrink-0 mt-0.5" />
         <div>
-          <strong>Tek IR Sensör Kısıtı (GPIO 14):</strong> Makinede tek bir ortak engel sensörü bağlıdır. Bu
-          nedenle PET (GPIO 13), Cam (GPIO 32) ve Metal (GPIO 33) haznelerinin doluluk yüzdeleri ayrı ayrı
+          <strong>Tek IR Sensör Kısıtı (GPIO 14 / IO14):</strong> Makinede tek bir ortak engel sensörü bağlıdır. Bu
+          nedenle PET (GPIO 13 / IO13), Cam (GPIO 17 / IO17) ve Metal (GPIO 4 / A1) haznelerinin doluluk yüzdeleri ayrı ayrı
           <strong> henüz izlenmiyor</strong>; yalnızca giriş/atık algılama kontrolü yapılır.
         </div>
       </div>
@@ -310,10 +361,35 @@ export const AdminHardwareSettings: React.FC = () => {
             </p>
           )}
           {wemosDiag && (
-            <div className="text-xs font-mono-tabular text-[#718277]">
-              IR GPIO{wemosDiag.ir.gpio}: {String(wemosDiag.ir.rawLevel)} (
-              {wemosDiag.ir.objectDetected ? 'ENGEL VAR' : 'Açık'}) · Servo PWM: PET({wemosDiag.servos.pet.gpio}), Cam(
-              {wemosDiag.servos.glass.gpio}), Metal({wemosDiag.servos.metal.gpio})
+            <div className="p-3 rounded-xl bg-[#F5F8F5] border border-[#DCE7DE] space-y-2 text-xs">
+              <div className="font-mono-tabular text-[#19372A]">
+                IR GPIO{wemosDiag.ir.gpio}: Ham {String(wemosDiag.ir.rawLevel)} · Aktif {wemosDiag.ir.activeLevel} (
+                {wemosDiag.ir.objectDetected ? 'ENGEL VAR' : 'Açık'}
+                {wemosDiag.ir.unstable ? ' · Kararsız Sinyal' : ''})
+              </div>
+              <div className="font-mono-tabular text-[#718277]">
+                Servo PWM: PET GPIO13 ({wemosDiag.servos.pet.pwmAttached ? 'Bağlı' : 'Bağlantı Yok'}) · Cam GPIO17 (
+                {wemosDiag.servos.glass.pwmAttached ? 'Bağlı' : 'Bağlantı Yok'}) · Metal GPIO4/A1 (
+                {wemosDiag.servos.metal.pwmAttached ? 'Bağlı' : 'Bağlantı Yok'})
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[#718277]">IR Aktif Seviye Seçimi:</span>
+                {(['LOW', 'HIGH'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    disabled={irConfigBusy}
+                    onClick={() => handleSetIrLevel(lvl)}
+                    className={`px-2 py-0.5 rounded-md font-mono-tabular font-semibold border ${
+                      wemosDiag.ir.activeLevel === lvl
+                        ? 'bg-[#178653] text-white border-[#178653]'
+                        : 'bg-white text-[#19372A] border-[#DCE7DE]'
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </section>
@@ -464,7 +540,7 @@ export const AdminHardwareSettings: React.FC = () => {
         {/* 3 Servo Kalibrasyon */}
         <section className="bg-white border border-[#DCE7DE] rounded-2xl p-5 space-y-4">
           <h2 className="font-display text-base font-bold text-[#19372A] flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#178653]" /> 3 Servo Açı ve Süre Kalibrasyonu (GPIO 13, 32, 33)
+            <Cpu className="w-4 h-4 text-[#178653]" /> 3 Servo Açı ve Süre Kalibrasyonu (GPIO 13, GPIO 17, GPIO 4 / A1)
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -510,9 +586,46 @@ export const AdminHardwareSettings: React.FC = () => {
               />
             </div>
           </div>
+
+          <div className="pt-2 border-t border-[#DCE7DE] space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#19372A]">
+              <Wrench className="w-3.5 h-3.5 text-[#178653]" /> Bağımsız Servo Kalibrasyon Testi (Puan Yazmaz)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  { mat: 'pet' as const, label: 'PET Servo Testi — GPIO13' },
+                  { mat: 'glass' as const, label: 'CAM Servo Testi — GPIO17' },
+                  { mat: 'metal' as const, label: 'METAL Servo Testi — GPIO4 (A1)' },
+                ]
+              ).map((btn) => (
+                <button
+                  key={btn.mat}
+                  type="button"
+                  disabled={servoTestBusy !== null}
+                  onClick={() => handleServoTest(btn.mat)}
+                  className="px-3 py-2 rounded-xl bg-[#F5F8F5] hover:bg-[#E8F5EC] border border-[#DCE7DE] text-[#123E2C] text-xs font-semibold disabled:opacity-60"
+                >
+                  {servoTestBusy === btn.mat ? 'Test Gönderiliyor...' : btn.label}
+                </button>
+              ))}
+            </div>
+            {servoTestResult && (
+              <p
+                className={`text-xs p-2.5 rounded-xl border ${
+                  servoTestResult.ok
+                    ? 'bg-[#E8F5EC] border-[#29B56F]/40 text-[#19372A]'
+                    : 'bg-[#D95757]/10 border-[#D95757]/40 text-[#9B2C2C]'
+                }`}
+              >
+                {servoTestResult.text}
+              </p>
+            )}
+          </div>
+
           <p className="text-xs text-[#718277]">
-            Her taramada yalnızca sınıflandırılan malzemeye ait servo (PET: GPIO 13, Cam: GPIO 32, Metal: GPIO 33)
-            açılır; mekanik hareket harici 5V besleme üzerinde gözle doğrulanmalıdır.
+            Her taramada yalnızca sınıflandırılan malzemeye ait servo (PET: GPIO 13 / IO13, Cam: GPIO 17 / IO17, Metal:
+            GPIO 4 / A1) açılır; mekanik hareket harici 5V + ortak GND besleme üzerinde gözle doğrulanmalıdır.
           </p>
         </section>
 

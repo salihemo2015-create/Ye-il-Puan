@@ -31,7 +31,7 @@ export interface ClassificationOutput {
 
 export interface AuthorizationDecision {
   authorized: boolean;
-  servoGpio?: 13 | 32 | 33;
+  servoGpio?: 13 | 17 | 4;
   rejectionReason?: string;
 }
 
@@ -46,14 +46,14 @@ export function maskUid(uid: string): string {
   return '••••' + clean.slice(-4);
 }
 
-export function selectServoGpio(material: MaterialType): 13 | 32 | 33 {
+export function selectServoGpio(material: MaterialType): 13 | 17 | 4 {
   switch (material) {
     case 'pet':
       return 13;
     case 'glass':
-      return 32;
+      return 17;
     case 'metal':
-      return 33;
+      return 4;
   }
 }
 

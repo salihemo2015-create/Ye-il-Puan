@@ -4,7 +4,7 @@ import { requireAdmin, type AuthedRequest } from '../middleware/auth';
 import { clearAuthAttemptLogs, runAuthSystemDiagnostics } from '../services/authDiagnostics';
 import { getStore } from '../services/db';
 import { classifyWasteImage } from '../services/geminiService';
-import { shouldAuthorizeClassification } from '../services/recyclingLogic';
+import { shouldAuthorizeClassification, selectServoGpio } from '../services/recyclingLogic';
 
 export const adminRouter = Router();
 
@@ -664,6 +664,9 @@ adminRouter.post('/scans/complete', async (req, res) => {
     userId: z.string().min(1),
     material: z.enum(['pet', 'glass', 'metal']),
     confidence: z.number().min(0).max(100),
+    servoAuthorized: z.boolean().optional(),
+    servoGpio: z.number().int().optional(),
+    irBlocked: z.boolean().optional(),
     itemCount: z.number().int().min(1).max(20).optional(),
     weightMethod: z.enum(['estimated_per_item', 'load_cell_measured']).optional(),
     measuredWeightG: z.number().positive().max(20000).optional(),
@@ -672,6 +675,20 @@ adminRouter.post('/scans/complete', async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Tamamlama verileri geçersiz.' });
+    return;
+  }
+
+  if (parsed.data.irBlocked === true) {
+    res.status(423).json({ error: 'IR_BLOCKED', message: 'IR sensörü engel algıladığı için puan yazılamaz.' });
+    return;
+  }
+  if (parsed.data.servoAuthorized === false) {
+    res.status(400).json({ error: 'SERVO_NOT_AUTHORIZED', message: 'Servo PWM bağlantısı/komutu başarısız olduğu için puan yazılamaz.' });
+    return;
+  }
+  const expectedGpio = selectServoGpio(parsed.data.material);
+  if (parsed.data.servoGpio !== undefined && parsed.data.servoGpio !== expectedGpio) {
+    res.status(400).json({ error: 'SERVO_GPIO_MISMATCH', message: `Beklenen GPIO (${expectedGpio}) ile eşleşmeyen komut reddedildi.` });
     return;
   }
 

@@ -19,10 +19,10 @@ test('RFID UID normalization and masking hides prefix safely', () => {
   assert.equal(maskUid('AB'), '••••');
 });
 
-test('3-servo GPIO routing maps strictly to PET(13), Glass(32), Metal(33)', () => {
+test('3-servo GPIO routing maps strictly to PET(13), Glass(17), Metal(4)', () => {
   assert.equal(selectServoGpio('pet'), 13);
-  assert.equal(selectServoGpio('glass'), 32);
-  assert.equal(selectServoGpio('metal'), 33);
+  assert.equal(selectServoGpio('glass'), 17);
+  assert.equal(selectServoGpio('metal'), 4);
 });
 
 test('Classification authorization enforces 75% threshold and rejects other/uncertain', () => {
@@ -32,11 +32,11 @@ test('Classification authorization enforces 75% threshold and rejects other/unce
 
   const glassOk = shouldAuthorizeClassification({ material: 'glass', confidence: 88 }, 75);
   assert.equal(glassOk.authorized, true);
-  assert.equal(glassOk.servoGpio, 32);
+  assert.equal(glassOk.servoGpio, 17);
 
   const metalOk = shouldAuthorizeClassification({ material: 'metal', confidence: 92 }, 75);
   assert.equal(metalOk.authorized, true);
-  assert.equal(metalOk.servoGpio, 33);
+  assert.equal(metalOk.servoGpio, 4);
 
   const lowConf = shouldAuthorizeClassification({ material: 'pet', confidence: 74 }, 75);
   assert.equal(lowConf.authorized, false);
