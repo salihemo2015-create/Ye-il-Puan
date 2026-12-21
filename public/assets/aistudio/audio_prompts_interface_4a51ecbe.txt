@@ -1,0 +1,41 @@
+YEŞİL PUAN MAX98357A AUDIO HEADER INTERFACE SUMMARY
+
+The full file audio_prompts.h already exists locally. Do NOT regenerate or rewrite its large audio byte arrays.
+Place the unchanged audio_prompts.h in the same Arduino sketch folder as YesilPuan_Sesli.ino.
+The firmware includes it with: #include "audio_prompts.h"
+
+The header defines:
+
+struct AudioPromptClip {
+  const uint8_t* data;
+  uint32_t packedBytes;
+  uint32_t sampleCount;
+  int16_t initialPredictor;
+  uint8_t initialIndex;
+};
+
+enum AudioPromptId : uint8_t {
+  PROMPT_READY = 0,
+  PROMPT_CARD = 1,
+  PROMPT_PET = 2,
+  PROMPT_GLASS = 3,
+  PROMPT_METAL = 4,
+  PROMPT_REJECT = 5,
+  PROMPT_FULL = 6,
+  PROMPT_WIFI = 7,
+  PROMPT_CARD_INVALID = 8,
+  PROMPT_CAMERA_ERROR = 9,
+  PROMPT_COUNT
+};
+
+It also defines:
+static const AudioPromptClip AUDIO_PROMPTS[PROMPT_COUNT]
+
+Clip data arrays in the full header:
+AUDIO_READY, AUDIO_CARD, AUDIO_PET, AUDIO_GLASS, AUDIO_METAL,
+AUDIO_REJECT, AUDIO_FULL, AUDIO_WIFI, AUDIO_CARD_INVALID, AUDIO_CAMERA_ERROR.
+
+Audio encoding: 16 kHz mono IMA-ADPCM, 4-bit packed data in PROGMEM.
+The playback code must read bytes using pgm_read_byte() and decode IMA-ADPCM.
+Do not change the enum names, array name, struct members, or sample metadata assumptions.
+Do not replace the real arrays with placeholder silence.

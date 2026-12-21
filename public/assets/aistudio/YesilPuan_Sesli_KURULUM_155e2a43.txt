@@ -1,0 +1,120 @@
+YESIL PUAN V2 - MAX98357A SESLENDIRMELI WEMOS FIRMWARE
+======================================================
+
+BU PAKETTE NELER VAR?
+- YesilPuan_Sesli.ino : Wemos D1 R32 icin tam firmware
+- audio_prompts.h    : Turkce seslerin sikistirilmis halleri (flash belleginde)
+- audio_preview/    : Hazir sesleri bilgisayarda dinlemek icin WAV ornekleri
+
+ONEMLI
+- .ino ve audio_prompts.h AYNI klasorde kalmalidir.
+- Sesler firmware icine gomuludur. SD kart, LittleFS yuklemesi veya internetten ses indirme gerekmez.
+- Sesler onceden hazirlanmis sabit Turkce mesajlardir. LCD'nin herhangi bir metnini otomatik okuyup seslendirmez; sistem durumuna uygun hazir cumleyi calar.
+- Ses tonu bilgisayar seslendirmesiyle uretilmistir; insan kaydi degildir.
+
+1) KESIN PIN BAGLANTILARI
+
+WEMOS D1 R32                 MAX98357A
+--------------------------------------
+GPIO25 (eski buzzer)   ----> BCLK
+GPIO26 (eski yesil LED) ----> LRC
+GPIO16 (eski kirmizi LED) -> DIN
+Reguleli 5V             ----> VIN / VCC
+GND                    ----> GND
+
+MAX98357A hoparlor cikisi:
+SPK+  ----> Hoparlor (+)
+SPK-  ----> Hoparlor (-)
+
+GAIN ve SD pinlerini ilk denemede bos birak.
+Hoparlor 4 ohm veya 8 ohm, 2-3 W sinifinda olmalidir.
+SPK+ veya SPK- ucunu GND'ye baglama. Hoparlor iki SPK ucu arasina baglanir.
+
+GUC BESLEMESI:
+- MAX98357A'yi kararlı/reguleli 5V kaynaktan besle. Ses cikisi icin ayri 5V 1A veya daha guclu bir kaynak tercih edilir.
+- Wemos GND ile MAX98357A GND ortak olmalidir.
+- Servolarin harici 5V beslemesini ses modulunden ayri tut. Servo beslemesinin GND'si de Wemos GND ile ortak olmalidir.
+- Farkli 5V kaynaklarin pozitif cikislarini gelisiguzel birbirine baglama.
+- Wemos'un 3.3V cikisindan hoparlor veya MAX98357A'yi yuksek ses gucunde besleme.
+
+2) DIGER DONANIM PINLERI (KORUNDU)
+
+MFRC522 RFID:
+SS/SDA=GPIO5, SCK=GPIO18, MISO=GPIO19, MOSI=GPIO23, RST=GPIO27
+
+LCD 16x2 I2C:
+SDA=GPIO21, SCL=GPIO22, adres=0x27
+
+IR engel sensoru:
+OUT=GPIO14
+
+Servo motorlar:
+PET=GPIO13, CAM=GPIO17, METAL=GPIO4 (kartta A1 etiketi olabilir)
+
+3) ARTIK KULLANILMAYAN CIKISLAR
+
+GPIO25, GPIO26 ve GPIO16 ses modulune ayrildigi icin eski buzzer ve yesil/kirmizi LED'leri bu pinlere bagli tutma. Bu firmware'de bu cikislar devre disidir.
+
+4) ARDUINO IDE KURULUMU
+
+1. Bu klasoru bilgisayarina cikart.
+2. YesilPuan_Sesli.ino dosyasini Arduino IDE ile ac.
+3. audio_prompts.h dosyasinin ayni klasorde oldugunu kontrol et.
+4. Arduino IDE Library Manager'dan su kutuphaneler kurulu olsun:
+   - MFRC522
+   - LiquidCrystal_I2C
+   - ESP32Servo
+5. Boards Manager'da Espressif ESP32 kart paketini kullan.
+   - Wemos D1 R32 listede varsa onu sec.
+   - Listede yoksa ESP32 Dev Module secenegini kullan.
+6. Kodun basindaki WIFI_ADINIZ ve WIFI_SIFRENIZ alanlarini kendi 2.4 GHz ag bilgilerinle doldur.
+7. Dogru COM portunu sec ve firmware'i yukle.
+8. Seri Monitor'u 115200 baud ac.
+
+Ses arayuzu Arduino-ESP32 3.x'te ESP_I2S API'sini, 2.x'te ESP32'nin eski I2S surucusunu kullanacak sekilde yazilmistir. I2S API farkliliklari nedeniyle kart paketinin cok eski/degistirilmis bir surumu kullaniliyorsa derleme uyarlamasi gerekebilir.
+
+5) SES TESTI
+
+Wemos Wi-Fi'ye baglandiginda Seri Monitor IP adresini yazdirir. Bilgisayarin/telefonun ayni Wi-Fi agindayken su adresleri tarayicida ac:
+
+http://WEMOS_IP/audio-test?clip=ready
+http://WEMOS_IP/audio-test?clip=card
+http://WEMOS_IP/audio-test?clip=pet
+http://WEMOS_IP/audio-test?clip=glass
+http://WEMOS_IP/audio-test?clip=metal
+http://WEMOS_IP/audio-test?clip=reject
+http://WEMOS_IP/audio-test?clip=full
+http://WEMOS_IP/audio-test?clip=wifi
+http://WEMOS_IP/audio-test?clip=card_invalid
+http://WEMOS_IP/audio-test?clip=camera_error
+
+Ornek: http://192.168.1.115/audio-test?clip=ready
+IP adresi ornektir; kendi Wemos IP adresini kullan.
+
+Ses seviyesi kod icindeki AUDIO_VOLUME_PERCENT degerinden ayarlanir (baslangic: 68).
+Once dusuk seviyede dene; ses cizirti yaparsa seviyeyi azalt.
+
+6) OTOMATIK SESLENDIRME
+
+- Wi-Fi baglantisi hazir: Yesil Puan hazir, kartinizi okutunuz.
+- RFID karti okundu: Kartiniz okundu, atiginiz inceleniyor.
+- Plastik/cam/metal onayi: Malzemeye ozel hazne mesaji.
+- IR engel/doluluk: Kutu dolu mesaji.
+- Kayitli olmayan kart: Kartiniz taninmadi mesaji.
+- Kamera/Gemini hatasi: Goruntu alinamadi mesaji.
+- Uygun olmayan atik: Atik uygun bulunmadi mesaji.
+
+7) KORUNAN WEB API ADRESLERI
+
+GET  /status
+GET  /diagnostics
+POST /authorize
+POST /reject
+
+Yeni ses testi:
+GET /audio-test?clip=ready
+
+NOTLAR
+- /diagnostics yanitinda audio bolumu MAX98357A'nin I2S hazirlik durumunu bildirir.
+- PWM/attach hazir bilgisi servo motorun fiziksel hareket ettigini kanitlamaz.
+- Bu kod bu oturumda fiziksel Wemos/MAX98357A/hoparlor uzerinde derlenip test edilmemistir. Ilk denemeyi servolarin mekanik yukunden bagimsiz, guvenli ve dusuk ses seviyesinde yap.
