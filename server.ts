@@ -39,7 +39,7 @@ async function startServer() {
     getStore();
   }
 
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '6mb' }));
   app.use(cookieParser());
 
   // Health endpoint (no secrets or PII)

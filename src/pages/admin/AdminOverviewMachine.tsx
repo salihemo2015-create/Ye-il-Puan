@@ -36,6 +36,7 @@ import {
   type WemosStatusResponse,
 } from '../../lib/hardwareClient';
 import type { DeviceConfig, MaterialType, RecyclingEvent } from '../../types';
+import { triggerVoiceEventForMachine, type VoiceClipId } from '../../lib/voiceClient';
 
 interface OverviewPayload {
   kpis_24h: { items: number; weight_kg: number; points: number; active_students: number };
@@ -117,6 +118,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
   const streamImgRef = useRef<HTMLImageElement | null>(null);
   const liveObjectUrlRef = useRef<string | null>(null);
   const stageHoldUntilRef = useRef<number>(0);
+  const prevWemosStateRef = useRef<string | null>(null);
 
   const revokeLiveObjectUrl = () => {
     if (liveObjectUrlRef.current) {
@@ -188,9 +190,12 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
           setStage('error');
           setStageNote(`Reddedildi: ${reason}`);
           stageHoldUntilRef.current = Date.now() + 5000;
+          void triggerVoiceEventForMachine('card_invalid', cfg.wemos_ip);
           await rejectWemosScan(cfg.wemos_ip, st.scanId, 'unregistered_card').catch(() => undefined);
           return;
         }
+
+        void triggerVoiceEventForMachine('card', cfg.wemos_ip);
 
         setLastUidMasked(resolved.uidMasked);
         setLastMatchName(`${resolved.fullName} (${resolved.className})`);
@@ -259,6 +264,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
           setStage('error');
           setStageNote(`Reddedildi: ${rejMsg}`);
           stageHoldUntilRef.current = Date.now() + 5000;
+          void triggerVoiceEventForMachine('reject', cfg.wemos_ip);
           await rejectWemosScan(cfg.wemos_ip, st.scanId, 'rejected_material').catch(() => undefined);
           return;
         }
@@ -278,6 +284,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
             openMs: cfg.servo_open_ms,
           }
         );
+        void triggerVoiceEventForMachine(cls.material as VoiceClipId, cfg.wemos_ip);
 
         // 6. Veritabanı ve Puan Yazma (yalnızca Wemos 200 OK ve servoAttach doğrulaması sonrası)
         setStage('database');
@@ -311,6 +318,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
         setStage('error');
         setStageNote(`İşlem hatası (puan yazılmadı): ${msg}`);
         stageHoldUntilRef.current = Date.now() + 5000;
+        void triggerVoiceEventForMachine('camera_error', cfg.wemos_ip);
         await rejectWemosScan(cfg.wemos_ip, st.scanId, 'camera_or_gemini_error').catch(() => undefined);
       }
     },
@@ -462,9 +470,13 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
 
           if (st.state === 'box_full') {
             setWemosError('KUTU DOLU — IR sensörü engel algıladı, kapak güvenlik nedeniyle kilitli.');
+            if (prevWemosStateRef.current !== 'box_full') {
+              void triggerVoiceEventForMachine('full', config.wemos_ip);
+            }
           } else {
             setWemosError(null);
           }
+          prevWemosStateRef.current = st.state;
 
           if (st.state === 'waiting' && st.scanId && !processedScansRef.current.has(st.scanId)) {
             busyRef.current = true;

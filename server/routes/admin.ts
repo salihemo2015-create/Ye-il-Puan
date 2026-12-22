@@ -5,6 +5,18 @@ import { clearAuthAttemptLogs, runAuthSystemDiagnostics } from '../services/auth
 import { getStore } from '../services/db';
 import { classifyWasteImage } from '../services/geminiService';
 import { shouldAuthorizeClassification, selectServoGpio } from '../services/recyclingLogic';
+import {
+  deleteCustomClipAudio,
+  deleteGeminiClipCache,
+  getOrGenerateGeminiClip,
+  getVoiceStudioState,
+  isValidVoiceClipId,
+  resetVoiceTextsToDefault,
+  resolveClipAudioForPlayback,
+  saveCustomClipAudio,
+  updateVoiceConfig,
+  type VoiceClipId,
+} from '../services/voiceService';
 
 export const adminRouter = Router();
 
@@ -705,3 +717,133 @@ adminRouter.post('/scans/complete', async (req, res) => {
     res.status(400).json({ error: 'COMPLETE_FAILED', message: err instanceof Error ? err.message : 'İşlem kaydedilemedi.' });
   }
 });
+
+// Voice Studio (Gemini TTS cached + custom sequential recordings + Wemos local audio)
+adminRouter.get('/voice/state', (_req, res) => {
+  try {
+    res.json(getVoiceStudioState());
+  } catch (err) {
+    res.status(500).json({
+      error: 'VOICE_STATE_ERROR',
+      message: err instanceof Error ? err.message : 'Ses stüdyosu durumu okunamadı.',
+    });
+  }
+});
+
+adminRouter.patch('/voice/config', (req, res) => {
+  const schema = z.object({
+    mode: z.enum(['gemini_cached', 'custom_recorded', 'wemos_local', 'muted']).optional(),
+    voice: z.enum(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']).optional(),
+    style: z.string().trim().min(2).max(200).optional(),
+    volume: z.number().min(0).max(100).optional(),
+    texts: z.record(z.string(), z.string().trim().min(2).max(240)).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Geçersiz ses yapılandırması.' });
+    return;
+  }
+  const cleanTexts: Partial<Record<VoiceClipId, string>> | undefined = parsed.data.texts
+    ? Object.fromEntries(
+        Object.entries(parsed.data.texts).filter(([k]) => isValidVoiceClipId(k))
+      )
+    : undefined;
+
+  const state = updateVoiceConfig({
+    mode: parsed.data.mode,
+    voice: parsed.data.voice,
+    style: parsed.data.style,
+    volume: parsed.data.volume,
+    texts: cleanTexts,
+  });
+  res.json(state);
+});
+
+adminRouter.post('/voice/reset-texts', (_req, res) => {
+  res.json(resetVoiceTextsToDefault());
+});
+
+adminRouter.post('/voice/clips/:clip/generate', async (req, res) => {
+  const clipId = req.params.clip;
+  if (!isValidVoiceClipId(clipId)) {
+    res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
+    return;
+  }
+  const force = Boolean(req.body?.force);
+  const result = await getOrGenerateGeminiClip(clipId, force);
+  if (!result.ok) {
+    res.status(result.statusCode).json({ error: result.errorCode, message: result.message });
+    return;
+  }
+  res.json({
+    ok: true,
+    clipId,
+    cached: result.cached,
+    sizeBytes: result.sizeBytes,
+    state: getVoiceStudioState(),
+  });
+});
+
+adminRouter.post('/voice/clips/:clip/custom', (req, res) => {
+  const clipId = req.params.clip;
+  if (!isValidVoiceClipId(clipId)) {
+    res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
+    return;
+  }
+  const schema = z.object({
+    audioBase64: z.string().min(64).max(5_800_000),
+    mimeType: z.string().min(4).max(120),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Geçerli bir ses kaydı gönderin.' });
+    return;
+  }
+  const result = saveCustomClipAudio(clipId, parsed.data.audioBase64, parsed.data.mimeType);
+  if (!result.ok) {
+    res.status(result.statusCode).json({ error: result.errorCode, message: result.message });
+    return;
+  }
+  res.json({ ok: true, clipId, state: result.state });
+});
+
+adminRouter.delete('/voice/clips/:clip/custom', (req, res) => {
+  const clipId = req.params.clip;
+  if (!isValidVoiceClipId(clipId)) {
+    res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
+    return;
+  }
+  res.json({ ok: true, state: deleteCustomClipAudio(clipId) });
+});
+
+adminRouter.delete('/voice/clips/:clip/gemini', (req, res) => {
+  const clipId = req.params.clip;
+  if (!isValidVoiceClipId(clipId)) {
+    res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
+    return;
+  }
+  res.json({ ok: true, state: deleteGeminiClipCache(clipId) });
+});
+
+adminRouter.get('/voice/clips/:clip/audio', async (req, res) => {
+  const clipId = req.params.clip;
+  if (!isValidVoiceClipId(clipId)) {
+    res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
+    return;
+  }
+  const rawSource = String(req.query.source || 'auto').toLowerCase();
+  const source: 'auto' | 'gemini' | 'custom' =
+    rawSource === 'gemini' || rawSource === 'custom' ? rawSource : 'auto';
+
+  const result = await resolveClipAudioForPlayback(clipId, source);
+  if (!result.ok) {
+    res.status(result.statusCode).json({ error: result.errorCode, message: result.message });
+    return;
+  }
+  res.setHeader('Content-Type', result.mimeType);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Voice-Source', result.source);
+  res.setHeader('X-Voice-Cached', String(result.cached));
+  res.send(result.buffer);
+});
+

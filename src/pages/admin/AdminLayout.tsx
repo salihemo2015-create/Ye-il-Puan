@@ -13,6 +13,7 @@ import {
   Recycle,
   Target,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -26,6 +27,7 @@ import { AdminOverviewMachine } from './AdminOverviewMachine';
 import { AdminReportsSettings } from './AdminReportsSettings';
 import { AdminRewards } from './AdminRewards';
 import { AdminStudentsRfid } from './AdminStudentsRfid';
+import { AdminVoiceStudio } from './AdminVoiceStudio';
 
 type AdminTab =
   | 'overview'
@@ -37,6 +39,7 @@ type AdminTab =
   | 'rewards'
   | 'factors'
   | 'hardware'
+  | 'voice'
   | 'reports';
 
 const ADMIN_NAV: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
@@ -49,6 +52,7 @@ const ADMIN_NAV: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> =
   { id: 'rewards', label: 'Ödül Mağazası & Talepler', icon: <Gift className="w-4 h-4" /> },
   { id: 'factors', label: 'Karbon Faktörleri (CO₂e)', icon: <FlaskConical className="w-4 h-4" /> },
   { id: 'hardware', label: 'Donanım / Kamera Ayarları', icon: <Cpu className="w-4 h-4" /> },
+  { id: 'voice', label: 'Ses Stüdyosu (AI & Kayıt)', icon: <Volume2 className="w-4 h-4" /> },
   { id: 'reports', label: 'Raporlar & Sistem Ayarları', icon: <FileSpreadsheet className="w-4 h-4" /> },
 ];
 
@@ -171,6 +175,7 @@ export const AdminLayout: React.FC<{ adminEmail: string; onLogout: () => void }>
           {tab === 'rewards' && <AdminRewards />}
           {tab === 'factors' && <AdminImpactFactors />}
           {tab === 'hardware' && <AdminHardwareSettings />}
+          {tab === 'voice' && <AdminVoiceStudio />}
           {tab === 'reports' && <AdminReportsSettings />}
         </main>
       </div>

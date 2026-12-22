@@ -47,4 +47,6 @@ export const api = {
     requestJson<T>(url, { method: 'POST', body: body ? JSON.stringify(body) : undefined }, token),
   patch: <T>(url: string, body?: unknown, token?: string | null) =>
     requestJson<T>(url, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }, token),
+  delete: <T>(url: string, token?: string | null) =>
+    requestJson<T>(url, { method: 'DELETE' }, token),
 };
