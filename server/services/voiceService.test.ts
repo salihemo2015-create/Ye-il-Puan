@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   VOICE_CLIP_DEFINITIONS,
   computeGeminiCacheKey,
+  getBundledClipPath,
+  getOrConvertClipPcm,
   isValidVoiceClipId,
   normalizeCustomAudioMime,
 } from './voiceService';
@@ -30,6 +32,24 @@ test('VOICE_CLIP_DEFINITIONS matches all 10 Arduino audio_prompts.h entries in o
     assert.equal(isValidVoiceClipId(clip.id), true);
   });
   assert.equal(isValidVoiceClipId('unknown_clip'), false);
+});
+
+test('all 10 bundled MP3 prompt files exist and convert to 16kHz mono s16le PCM', async () => {
+  for (const def of VOICE_CLIP_DEFINITIONS) {
+    const filePath = getBundledClipPath(def.id);
+    assert.ok(filePath, `Missing bundled MP3 for ${def.id}: ${def.bundledFileName}`);
+    const pcmRes = await getOrConvertClipPcm(def.id, 'bundled');
+    assert.equal(pcmRes.ok, true, pcmRes.ok ? '' : pcmRes.message);
+    if (pcmRes.ok) {
+      assert.equal(pcmRes.sampleRate, 16000);
+      assert.equal(pcmRes.channels, 1);
+      assert.equal(pcmRes.bitDepth, 16);
+      assert.equal(pcmRes.source, 'bundled');
+      assert.equal(pcmRes.buffer.length % 2, 0, `${def.id} PCM must be 16-bit aligned`);
+      assert.ok(pcmRes.buffer.length > 32000, `${def.id} PCM too short (${pcmRes.buffer.length} B)`);
+      assert.ok(pcmRes.durationMs >= 2000, `${def.id} duration too short`);
+    }
+  }
 });
 
 test('computeGeminiCacheKey changes when text, voice, or style changes', () => {

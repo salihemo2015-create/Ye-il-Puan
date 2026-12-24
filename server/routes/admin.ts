@@ -8,6 +8,7 @@ import { shouldAuthorizeClassification, selectServoGpio } from '../services/recy
 import {
   deleteCustomClipAudio,
   deleteGeminiClipCache,
+  getOrConvertClipPcm,
   getOrGenerateGeminiClip,
   getVoiceStudioState,
   isValidVoiceClipId,
@@ -16,6 +17,7 @@ import {
   saveCustomClipAudio,
   updateVoiceConfig,
   type VoiceClipId,
+  type VoiceClipSource,
 } from '../services/voiceService';
 
 export const adminRouter = Router();
@@ -732,7 +734,7 @@ adminRouter.get('/voice/state', (_req, res) => {
 
 adminRouter.patch('/voice/config', (req, res) => {
   const schema = z.object({
-    mode: z.enum(['gemini_cached', 'custom_recorded', 'wemos_local', 'muted']).optional(),
+    mode: z.enum(['wemos_stream', 'gemini_cached', 'custom_recorded', 'wemos_local', 'muted']).optional(),
     voice: z.enum(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']).optional(),
     style: z.string().trim().min(2).max(200).optional(),
     volume: z.number().min(0).max(100).optional(),
@@ -832,8 +834,8 @@ adminRouter.get('/voice/clips/:clip/audio', async (req, res) => {
     return;
   }
   const rawSource = String(req.query.source || 'auto').toLowerCase();
-  const source: 'auto' | 'gemini' | 'custom' =
-    rawSource === 'gemini' || rawSource === 'custom' ? rawSource : 'auto';
+  const source: VoiceClipSource =
+    rawSource === 'gemini' || rawSource === 'custom' || rawSource === 'bundled' ? rawSource : 'auto';
 
   const result = await resolveClipAudioForPlayback(clipId, source);
   if (!result.ok) {
@@ -846,4 +848,32 @@ adminRouter.get('/voice/clips/:clip/audio', async (req, res) => {
   res.setHeader('X-Voice-Cached', String(result.cached));
   res.send(result.buffer);
 });
+
+adminRouter.get('/voice/clips/:clip/pcm', async (req, res) => {
+  const clipId = req.params.clip;
+  if (!isValidVoiceClipId(clipId)) {
+    res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
+    return;
+  }
+  const rawSource = String(req.query.source || 'auto').toLowerCase();
+  const source: VoiceClipSource =
+    rawSource === 'gemini' || rawSource === 'custom' || rawSource === 'bundled' ? rawSource : 'auto';
+
+  const result = await getOrConvertClipPcm(clipId, source);
+  if (!result.ok) {
+    res.status(result.statusCode).json({ error: result.errorCode, message: result.message });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Sample-Rate', String(result.sampleRate));
+  res.setHeader('X-Channels', String(result.channels));
+  res.setHeader('X-Sample-Format', 's16le');
+  res.setHeader('X-Duration-Ms', String(result.durationMs));
+  res.setHeader('X-Voice-Source', result.source);
+  res.setHeader('X-Voice-Cached', String(result.cached));
+  res.send(result.buffer);
+});
+
 

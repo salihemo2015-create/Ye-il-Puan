@@ -1,79 +1,42 @@
 /**
- * ============================================================================
- *  YESIL PUAN V2 - WEMOS D1 R32 (ESP32) MAX98357A SESLI FIRMWARE (v2.2 DETAYLI)
- *  RFID + LCD 16x2 I2C + IR + 3 Servo + MAX98357A I2S + Wi-Fi + HTTP API
- *  + Dahili Web Kontrol Paneli (GET /) + Etkilesimli Seri Monitor Komutlari
- * ============================================================================
+ * YESIL PUAN V2 - Wemos D1 R32 (ESP32) MAX98357A Canli PCM Sesli Firmware
+ * RFID + LCD + IR + 3 Servo + MAX98357A I2S (Uygulamadan PCM Akisi) + Wi-Fi + HTTP API
  *
- *  KRITIK ARDUINO IDE AYARI ("Sketch too big" hatasini onlemek icin!):
- *  ------------------------------------------------------------------
- *  audio_prompts.h icindeki 10 adet gomulu Turkce ses (~344 KiB ADPCM) + Wi-Fi
- *  + WebServer nedeniyle varsayilan 1.3 MB uygulama alani yetmez.
- *  Yuklemeden ONCE su secenegi mutlaka secin:
- *    Araclar (Tools) -> Partition Scheme -> Huge APP (3MB No OTA/1MB SPIFFS)
- *  (Alternatif: "No OTA (2MB APP/2MB SPIFFS)" veya "Minimal SPIFFS (1.9MB APP)")
+ * SURUM: v3.0.0-pcm-stream (audio_prompts.h gerektirmez - "Sketch too big" hatasi yok!)
  *
- *  DOSYA YERLESIMI:
- *  ----------------
- *  Bu .ino dosyasi ve degistirilmemis `audio_prompts.h` dosyasi AYNI klasorde
- *  olmalidir (dosya adi `audio_prompts.h.txt` degil, `audio_prompts.h` olmali!).
- *  `audio_prompts.h` icindeki AudioPromptClip, AudioPromptId, AUDIO_PROMPTS ve
- *  PROMPT_COUNT yapisi byte-for-byte degistirilmeden kullanilir.
+ * KESIN PIN ESLEMESI:
+ * - RFID SS/SDA          : GPIO 5   (IO5)
+ * - RFID SCK             : GPIO 18  (IO18)
+ * - RFID MISO            : GPIO 19  (IO19)
+ * - RFID MOSI            : GPIO 23  (IO23)
+ * - RFID RST             : GPIO 27  (IO27)
+ * - LCD 16x2 I2C SDA     : GPIO 21  (SDA, adres 0x27)
+ * - LCD 16x2 I2C SCL     : GPIO 22  (SCL)
+ * - IR Engel OUT         : GPIO 14  (IO14 - tek ortak sensor)
+ * - MAX98357A I2S BCLK   : GPIO 25  (eski buzzer pini)
+ * - MAX98357A I2S LRC    : GPIO 26  (eski yesil LED pini)
+ * - MAX98357A I2S DIN    : GPIO 16  (eski kirmizi LED pini)
+ * - PET Servo            : GPIO 13  (IO13)
+ * - CAM Servo            : GPIO 17  (IO17)
+ * - METAL Servo          : GPIO 4   (A1)
  *
- *  KESIN PIN ESLEMESI (KORUNDU):
- *  -----------------------------
- *  | Modul            | Sinyal         | Wemos GPIO | Not                      |
- *  |------------------|----------------|------------|--------------------------|
- *  | MFRC522 RFID     | SS / SDA       | GPIO 5     | IO5                      |
- *  | MFRC522 RFID     | SCK            | GPIO 18    | IO18                     |
- *  | MFRC522 RFID     | MISO           | GPIO 19    | IO19                     |
- *  | MFRC522 RFID     | MOSI           | GPIO 23    | IO23                     |
- *  | MFRC522 RFID     | RST            | GPIO 27    | IO27                     |
- *  | LCD 16x2 I2C     | SDA            | GPIO 21    | Adres: 0x27              |
- *  | LCD 16x2 I2C     | SCL            | GPIO 22    | Adres: 0x27              |
- *  | IR Engel Sensoru | OUT            | GPIO 14    | 7-ornek cogunluk filtresi|
- *  | MAX98357A I2S    | BCLK           | GPIO 25    | Eski buzzer pini         |
- *  | MAX98357A I2S    | LRC / LRCLK    | GPIO 26    | Eski yesil LED pini      |
- *  | MAX98357A I2S    | DIN            | GPIO 16    | Eski kirmizi LED pini    |
- *  | PET Servo        | PWM (50 Hz)    | GPIO 13    | LEDC Timer 0             |
- *  | CAM Servo        | PWM (50 Hz)    | GPIO 17    | LEDC Timer 1             |
- *  | METAL Servo      | PWM (50 Hz)    | GPIO 4     | A1 / LEDC Timer 2        |
+ * ONEMLI NOTLAR:
+ * - Bu surumde audio_prompts.h DOSYASI DAHIL EDILMEZ (sketch boyutu kucuktur,
+ *   varsayilan bolum semasi ile rahatca derlenir).
+ * - 10 anons sesi (ready, card, pet, glass, metal, reject, full, wifi,
+ *   card_invalid, camera_error) web uygulamasinda tutulur; zamani geldiginde
+ *   16 kHz mono signed 16-bit LE PCM olarak POST /audio-upload uzerinden
+ *   Wemos'a aktarilir ve 16 KB (8.192 ornek) statik halka tamponla anlik calinir.
+ * - GPIO25/26/16 ses cikisina ayrildigi icin eski buzzer ve LED'leri baglamayin.
+ * - Servolar icin harici regule 5V (min 2A-3A), MAX98357A icin kararli 5V kullanin.
+ * - Tum guc kaynaklarinin GND hatlarini Wemos GND ile ortaklayin.
+ * - millis() tabanli durum makinesi ve Core 1 FreeRTOS ses gorevi sayesinde ses
+ *   calarken RFID, LCD, Wi-Fi, HTTP ve servo islemleri bloklanmadan devam eder.
  *
- *  GUC VE BAGLANTI KURALLARI:
- *  --------------------------
- *  - Servolar icin harici regule 5V (minimum 2A-3A) kullanin.
- *  - MAX98357A VIN pini kararli 5V (veya 3.3V, dusuk guc) ile beslenir.
- *  - Tum guc kaynaklarinin GND hatlarini Wemos GND ile ORTAKLAYIN.
- *  - GPIO25/26/16 I2S ses cikisina ayrildigindan eski buzzer ve LED'leri baglamayin.
- *  - Arduino-ESP32 hem 2.x (driver/i2s.h) hem 3.x (ESP_I2S.h) ile otomatik derlenir.
- *
- *  HTTP API ENDPOINTLERI (Port 80, CORS aktif):
- *  --------------------------------------------
- *  - GET  /                                   : Dahili canli web kontrol paneli
- *  - GET  /status                             : Anlik durum, IR, servo, ses, heap
- *  - GET  /diagnostics                        : Detayli donanim & bellek teshisi
- *  - GET  /audio-test?clip=<ad>               : 10 Turkce ses klibinden birini cal
- *  - POST /audio-config?volume=<0..100>       : Anlik ses seviyesini degistir
- *  - POST /audio-stop                         : Kuyrugu temizle, aktif sesi durdur
- *  - GET/POST /audio-beep?freq=1000&ms=1000   : 1 kHz / 1 sn dusuk ses sinus testi
- *  - POST /authorize?scan=...&material=...    : Dogrulanmis tarama -> servo ac
- *  - POST /reject?scan=...&reason=...         : Tarama reddi -> LCD + sesli uyari
- *  - POST /servo-test?material=pet|glass|metal: Bagimsiz PWM servo testi
- *  - POST /ir-config?activeLevel=LOW|HIGH     : IR aktif seviyesini degistir
- *
- *  SERI MONITOR KOMUTLARI (115200 baud, satir sonu LF/CRLF):
- *  ---------------------------------------------------------
- *  help | status | audio | clips | play <clip> | vol <0-100> | stop |
- *  beep [hz] [ms] | servo <pet|glass|metal> | ir [low|high] | wifi |
- *  lcd <satir1>|<satir2> | reboot
- *
- *  NOT: Bu firmware derlenmis/fiziksel kartta test edilmis olarak varsayilmamalidir;
- *  PWM hazir bilgisi fiziksel hareketin yerine gecmez, gozle kontrol edilmelidir.
- * ============================================================================
+ * SERI MONITOR: 115200 baud
  */
 
 #include <Arduino.h>
-#include <math.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <SPI.h>
@@ -81,63 +44,75 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <ESP32Servo.h>
-#include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
-
-#if __has_include(<pgmspace.h>)
-  #include <pgmspace.h>
-#endif
+#include <string.h>
 
 #if __has_include(<esp_arduino_version.h>)
   #include <esp_arduino_version.h>
 #endif
 
-#include "audio_prompts.h"
-
-// Arduino-ESP32 3.x icin native driver/i2s_std.h (acik DMA tamponu + auto_clear),
-// yoksa ESP_I2S.h fallback; Arduino-ESP32 2.x icin driver/i2s.h kullanilir.
+// Arduino-ESP32 3.x: once native driver/i2s_std.h (en kararli), yoksa ESP_I2S.h.
+// Arduino-ESP32 2.x: eski driver/i2s.h.
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
   #if __has_include(<driver/i2s_std.h>)
-    #define YESIL_I2S_BACKEND 3
+    #define YESIL_I2S_BACKEND_IDF_STD 1
+    #define YESIL_I2S_BACKEND_ESP_I2S 0
+    #define YESIL_I2S_BACKEND_LEGACY  0
     #include <driver/i2s_std.h>
-    #include <driver/gpio.h>
-    static i2s_chan_handle_t audioTxHandle = nullptr;
+    i2s_chan_handle_t audioTxHandle = nullptr;
   #else
-    #define YESIL_I2S_BACKEND 2
+    #define YESIL_I2S_BACKEND_IDF_STD 0
+    #define YESIL_I2S_BACKEND_ESP_I2S 1
+    #define YESIL_I2S_BACKEND_LEGACY  0
     #include <ESP_I2S.h>
     I2SClass audioI2S;
   #endif
 #else
-  #define YESIL_I2S_BACKEND 1
+  #define YESIL_I2S_BACKEND_IDF_STD 0
+  #define YESIL_I2S_BACKEND_ESP_I2S 0
+  #define YESIL_I2S_BACKEND_LEGACY  1
   #include <driver/i2s.h>
 #endif
 
-#if YESIL_I2S_BACKEND == 3
-  static const char* I2S_API_NAME = "driver_i2s_std_3x";
-#elif YESIL_I2S_BACKEND == 2
-  static const char* I2S_API_NAME = "ESP_I2S_3x";
-#else
-  static const char* I2S_API_NAME = "driver_i2s_2x";
-#endif
+// Anons kimlikleri (uygulama ve eski API ile birebir uyumlu)
+enum AudioPromptId : uint8_t {
+  PROMPT_READY = 0,
+  PROMPT_CARD = 1,
+  PROMPT_PET = 2,
+  PROMPT_GLASS = 3,
+  PROMPT_METAL = 4,
+  PROMPT_REJECT = 5,
+  PROMPT_FULL = 6,
+  PROMPT_WIFI = 7,
+  PROMPT_CARD_INVALID = 8,
+  PROMPT_CAMERA_ERROR = 9,
+  PROMPT_COUNT = 10
+};
 
-#ifdef ESP_ARDUINO_VERSION_STR
-  static const char* ARDUINO_CORE_STR = ESP_ARDUINO_VERSION_STR;
-#else
-  static const char* ARDUINO_CORE_STR = "bilinmiyor";
-#endif
-
-static const char* FIRMWARE_VERSION = "2.3.0-sesli-i2s-fix";
+static const char* const PROMPT_NAMES[PROMPT_COUNT] = {
+  "ready",
+  "card",
+  "pet",
+  "glass",
+  "metal",
+  "reject",
+  "full",
+  "wifi",
+  "card_invalid",
+  "camera_error"
+};
 
 // ============================================================
 // 1) WIFI AYARLARI - KENDI 2.4 GHz AG BILGILERINIZI GIRIN
 // ============================================================
-const char* WIFI_SSID = "WIFI_ADINIZ";
-const char* WIFI_PASS = "WIFI_SIFRENIZ";
+const char* WIFI_SSID = "ALPEREN12";
+const char* WIFI_PASS = "ALPEREN1221";
 
 // ============================================================
-// 2) KESIN PIN AYARLARI (DEGISMEDI)
+// 2) KESIN PIN AYARLARI (KORUNDU)
 // ============================================================
 static const uint8_t RFID_SS_PIN   = 5;
 static const uint8_t RFID_RST_PIN  = 27;
@@ -156,21 +131,19 @@ static const uint8_t I2S_BCLK_PIN  = 25;
 static const uint8_t I2S_LRC_PIN   = 26;
 static const uint8_t I2S_DOUT_PIN  = 16;
 
-// Ses yapilandirmasi (16 kHz mono 4-bit IMA-ADPCM -> cift slot 16-bit I2S)
-static const uint32_t AUDIO_SAMPLE_RATE      = 16000;
-static const uint8_t  AUDIO_DEFAULT_VOLUME   = 42;    // Guvenli temiz baslangic seviyesi (%40-45; MAX98357A varsayilan +9 dB)
-static const uint8_t  AUDIO_BEEP_MAX_VOL     = 30;    // Sinus test tonu icin ust guvenli seviye
-static const size_t   AUDIO_BLOCK_SAMPLES    = 256;   // DMA frame sayisiyla 1:1 eslesir (16 ms/blok)
-static const uint32_t AUDIO_DMA_BUF_COUNT    = 10;    // 10 x 256 = 2560 stereo frame (~160 ms tampon)
-static const uint32_t AUDIO_DMA_BUF_LEN      = 256;   // 256 * 4 byte = 1024 byte/tanimlayici (max 4092 alti)
-static const size_t   AUDIO_PREROLL_BLOCKS   = 1;     // Klip basi uyandirma sessizligi (~16 ms)
-static const size_t   AUDIO_SILENCE_BLOCKS   = 4;     // Klip sonu / anonslar arasi kontrollu sessizlik (~64 ms)
-static const size_t   AUDIO_FADE_SAMPLES     = 128;   // Yumusak fade-in/fade-out (8.0 ms @ 16 kHz)
-static const uint32_t AUDIO_WRITE_TIMEOUT_MS = 500;   // I2S write maksimum bekleme suresi
-static const uint32_t AUDIO_TASK_STACK       = 6144;
-static const uint8_t  AUDIO_QUEUE_LENGTH     = 8;
-static const BaseType_t AUDIO_TASK_CORE      = 1;     // Core 1: Core 0 Wi-Fi/lwIP/RF kesmelerinden izole
-static const UBaseType_t AUDIO_TASK_PRIORITY = 3;     // loop() (prio 1) ustunde gercek zamanli DMA besleme
+// Ses parametreleri (16 kHz mono s16le PCM akisi)
+static const uint32_t AUDIO_SAMPLE_RATE        = 16000;
+static const size_t   AUDIO_BLOCK_SAMPLES      = 256;    // 16 ms @ 16 kHz
+static const size_t   AUDIO_PREROLL_BLOCKS     = 1;      // 16 ms sessizlik (tiklama onleme)
+static const size_t   AUDIO_SILENCE_BLOCKS     = 4;      // 64 ms klip sonu DMA temizleme
+static const size_t   AUDIO_FADE_SAMPLES       = 128;    // 8 ms fade-in / fade-out @ 16 kHz
+static const size_t   AUDIO_DMA_BUF_COUNT      = 10;     // 160 ms toplam DMA tamponu
+static const size_t   AUDIO_DMA_BUF_LEN        = 256;
+static const uint32_t AUDIO_TASK_STACK         = 6144;
+static const uint8_t  AUDIO_CMD_QUEUE_LEN      = 6;
+static const size_t   PCM_RING_SAMPLES         = 8192;   // 16 KB (512 ms @ 16 kHz mono s16le)
+static const uint32_t PCM_UPLOAD_WAIT_MS       = 1500;
+static const uint32_t PCM_STREAM_IDLE_STOP_MS  = 1500;
 
 static const uint8_t SERVO_PET_PIN   = 13;
 static const uint8_t SERVO_GLASS_PIN = 17;
@@ -187,7 +160,7 @@ int openAngle = 90;
 unsigned long servoOpenDurationMs = 5000;
 
 // Cogu IR engel modulunde algilama LOW seviyesidir.
-// POST /ir-config?activeLevel=HIGH|LOW veya seri komut "ir high" ile degisir.
+// POST /ir-config?activeLevel=HIGH|LOW ile calisma aninda degistirilebilir.
 int irObstacleLevel = LOW;
 static const int IR_SAMPLE_COUNT = 7;
 static const int IR_MAJORITY_THRESHOLD = 5;
@@ -198,8 +171,7 @@ static const unsigned long SCAN_TIMEOUT_MS           = 45000;
 static const unsigned long SERVO_SETTLE_MS           = 350;
 static const unsigned long IR_CHECK_INTERVAL_MS      = 120;
 static const unsigned long REJECT_LCD_HOLD_MS        = 2200;
-static const unsigned long SERIAL_STATUS_INTERVAL_MS = 10000;
-static const unsigned long RFID_COOLDOWN_MS          = 1500;
+static const unsigned long SERIAL_STATUS_INTERVAL_MS = 5000;
 
 // ============================================================
 // 4) DONANIM NESNELERI
@@ -220,14 +192,13 @@ bool rfidReady = false;
 byte rfidVersion = 0x00;
 
 // ============================================================
-// 5) SISTEM DURUMU VE TELEMETRI (millis() tabanli, bloklamasiz)
+// 5) SISTEM DURUMU (millis() tabanli, bloklamasiz)
 // ============================================================
 // Durumlar: ready | waiting | open | closing | box_full | testing
 String currentState = "ready";
 String activeScanId = "";
 String activeUid = "";
 unsigned long scanCreatedMs = 0;
-unsigned long lastRfidReadMs = 0;
 
 // Aktif servo hareketi (authorize veya servo-test)
 String activeServoMaterial = "";
@@ -257,77 +228,53 @@ String lastLcdLine2 = "";
 unsigned long lastWifiRetryMs = 0;
 unsigned long lastSerialStatusMs = 0;
 bool wifiWasConnected = false;
-uint32_t wifiReconnects = 0;
 String lastPwmCommand = "Henuz PWM komutu gonderilmedi";
 String lastErrorMsg = "";
-String lastEventMsg = "Sistem baslatiliyor";
-unsigned long lastEventMs = 0;
 
-// Operasyon sayaclari
-uint32_t rfidScansTotal = 0;
-uint32_t servosAuthorizedTotal = 0;
-uint32_t servoTestsTotal = 0;
-uint32_t rejectionsTotal = 0;
-
-// Seri komut tamponu
-static char serialCmdBuf[96];
-static size_t serialCmdLen = 0;
-
-// Ses sistemi (FreeRTOS goreviyle cekirdekler arasi guvenli iletisim)
-enum AudioCommandKind : uint8_t {
-  AUDIO_CMD_CLIP = 0,
-  AUDIO_CMD_TONE = 1
-};
-
-struct AudioCommand {
-  uint8_t kind;
-  uint8_t promptId;
+// Ses sistemi (16 KB statik PCM halka tamponu + FreeRTOS gorevi)
+struct AudioBeepCmd {
   uint16_t freqHz;
   uint16_t durationMs;
-  uint8_t volumeOverride; // 0xFF ise genel audioVolumePercent kullanilir
 };
 
 bool audioReady = false;
-QueueHandle_t audioQueue = nullptr;
-TaskHandle_t audioTaskHandle = nullptr;
-SemaphoreHandle_t audioMutex = nullptr;
-volatile uint8_t audioVolumePercent = AUDIO_DEFAULT_VOLUME;
-volatile bool audioAbortRequested = false;
 volatile bool audioPlaying = false;
-volatile uint32_t audioClipsPlayed = 0;
-volatile uint32_t audioWriteErrors = 0;
-volatile uint32_t audioPartialWrites = 0;
-volatile int16_t lastAudioClipIndex = -1;
-volatile int16_t activeAudioClipIndex = -1; // -1: bos, -2: sinus ton, 0..PROMPT_COUNT-1: klip
-volatile uint16_t lastClipPeak = 0;
-volatile uint16_t lastClipClamped = 0;
+volatile uint8_t audioVolumePercent = 42; // Baslangic ses seviyesi (%40-45 guvenli aralik)
+QueueHandle_t audioBeepQueue = nullptr;
+SemaphoreHandle_t audioMutex = nullptr;
+TaskHandle_t audioTaskHandle = nullptr;
 
-// Klip isim tablosu (AudioPromptId sirasiyla birebir ayni)
-static const char* const PROMPT_NAMES[PROMPT_COUNT] = {
-  "ready",
-  "card",
-  "pet",
-  "glass",
-  "metal",
-  "reject",
-  "full",
-  "wifi",
-  "card_invalid",
-  "camera_error"
-};
+// PCM halka tamponu (yalnizca sabit RAM; buyuk malloc yok)
+portMUX_TYPE pcmMux = portMUX_INITIALIZER_UNLOCKED;
+static int16_t pcmRingBuf[PCM_RING_SAMPLES];
+static volatile size_t pcmHead = 0;
+static volatile size_t pcmTail = 0;
+static volatile size_t pcmCount = 0;
+static volatile bool pcmStreamActive = false;
+static volatile bool pcmStreamEof = false;
+static volatile uint32_t pcmStreamGen = 0;
+static volatile uint32_t pcmLastChunkMs = 0;
+static bool pcmHasCarryByte = false;
+static uint8_t pcmCarryByte = 0;
+static volatile bool audioUploadAccepted = false;
+static volatile size_t audioUploadBytes = 0;
+static String audioUploadClip = "";
+static String audioUploadError = "";
 
-static const char* const PROMPT_LABELS_TR[PROMPT_COUNT] = {
-  "Hazir",
-  "Kart Okundu",
-  "PET Onay",
-  "Cam Onay",
-  "Metal Onay",
-  "Reddedildi",
-  "Kutu Dolu",
-  "Wi-Fi Hatasi",
-  "Gecersiz Kart",
-  "Kamera Hatasi"
-};
+// Teshis sayaclari
+static volatile uint32_t audioWriteErrors = 0;
+static volatile uint32_t audioPartialWrites = 0;
+static volatile uint32_t audioStreamBytesTotal = 0;
+static volatile uint32_t audioStreamDrops = 0;
+static volatile uint32_t audioClipsPlayed = 0;
+static String lastStreamedClip = "";
+
+// Web uygulamasindan anlik ses isteme (GET /status -> audioRequestClip / audioRequestSeq)
+static String audioRequestClip = "";
+static uint32_t audioRequestSeq = 0;
+// Web panelinin ayni anonsu ikinci kez calmasini onlemek icin (8 sn koruma)
+int lastEventPrompt = -1;
+unsigned long lastEventPromptMs = 0;
 
 // ============================================================
 // 6) YARDIMCI FONKSIYONLAR
@@ -344,42 +291,6 @@ String jsonEscape(const String& s) {
     else out += c;
   }
   return out;
-}
-
-void recordEvent(const String& msg) {
-  lastEventMsg = msg;
-  lastEventMs = millis();
-}
-
-const char* resetReasonText(esp_reset_reason_t reason) {
-  switch (reason) {
-    case ESP_RST_POWERON:   return "POWERON";
-    case ESP_RST_EXT:       return "EXTERNAL_PIN";
-    case ESP_RST_SW:        return "SOFTWARE";
-    case ESP_RST_PANIC:     return "PANIC_CRASH";
-    case ESP_RST_INT_WDT:   return "INT_WATCHDOG";
-    case ESP_RST_TASK_WDT:  return "TASK_WATCHDOG";
-    case ESP_RST_WDT:       return "OTHER_WATCHDOG";
-    case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
-    case ESP_RST_BROWNOUT:  return "BROWNOUT_LOW_VOLT";
-    case ESP_RST_SDIO:      return "SDIO";
-    default:                return "UNKNOWN";
-  }
-}
-
-const char* clipNameByIndex(int idx) {
-  if (idx == -2) return "tone";
-  if (idx >= 0 && idx < (int)PROMPT_COUNT) return PROMPT_NAMES[idx];
-  return "";
-}
-
-int findClipIndexByName(String name) {
-  name.toLowerCase();
-  name.trim();
-  for (int i = 0; i < (int)PROMPT_COUNT; ++i) {
-    if (name == PROMPT_NAMES[i]) return i;
-  }
-  return -1;
 }
 
 String pad16(const String& text) {
@@ -487,105 +398,66 @@ void writeTargetServoAngle(const String& mat, int angle) {
   }
 }
 
-String formatUptime(unsigned long ms) {
-  const unsigned long totalSec = ms / 1000UL;
-  const unsigned long days = totalSec / 86400UL;
-  const unsigned long hrs = (totalSec % 86400UL) / 3600UL;
-  const unsigned long mins = (totalSec % 3600UL) / 60UL;
-  const unsigned long secs = totalSec % 60UL;
-  char buf[40];
-  if (days > 0) snprintf(buf, sizeof(buf), "%lug %02lu:%02lu:%02lu", days, hrs, mins, secs);
-  else snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", hrs, mins, secs);
-  return String(buf);
+const char* i2sBackendName() {
+#if YESIL_I2S_BACKEND_IDF_STD
+  return "idf_i2s_std_3x";
+#elif YESIL_I2S_BACKEND_ESP_I2S
+  return "ESP_I2S_3x";
+#else
+  return "driver_i2s_2x";
+#endif
 }
 
 // ============================================================
-// 6A) MAX98357A + KAYITLI TURKCE SESLER (audio_prompts.h)
-//     + DINAMIK SES SEVIYESI, FADE-IN/OUT, DURDURMA VE SINUS TON
+// 6A) MAX98357A + CANLI 16 kHz MONO s16le PCM AKISI
 // ============================================================
-static const int16_t IMA_STEP_TABLE[89] = {
-  7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,
-  34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,
-  157,173,190,209,230,253,279,307,337,371,408,449,494,544,
-  598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,
-  2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,
-  6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,
-  18500,20350,22385,24623,27086,29794,32767
-};
-static const int8_t IMA_INDEX_TABLE[8] = {-1,-1,-1,-1,2,4,6,8};
-
-// audioPlaybackTask tarafindan paylasilan tek statik DMA tamponu (yigin dostu + mutex korumali)
-static int16_t gAudioStereoBuffer[AUDIO_BLOCK_SAMPLES * 2];
-
-int16_t decodeImaNibble(uint8_t code, int16_t& predictor, int& stepIndex, uint16_t* clampCounter) {
-  const int safeIndex = constrain(stepIndex, 0, 88);
-  const int step = IMA_STEP_TABLE[safeIndex];
-  int diff = step >> 3;
-  if (code & 1) diff += step >> 2;
-  if (code & 2) diff += step >> 1;
-  if (code & 4) diff += step;
-
-  // int16_t tasma/wrap-around patlamalarini onlemek icin 32-bit ara hesap
-  int32_t nextPredictor = (int32_t)predictor;
-  if (code & 8) nextPredictor -= diff;
-  else nextPredictor += diff;
-
-  if (nextPredictor > 32767) {
-    nextPredictor = 32767;
-    if (clampCounter) (*clampCounter)++;
-  } else if (nextPredictor < -32768) {
-    nextPredictor = -32768;
-    if (clampCounter) (*clampCounter)++;
-  }
-  predictor = (int16_t)nextPredictor;
-
-  stepIndex = constrain(safeIndex + IMA_INDEX_TABLE[code & 0x07], 0, 88);
-  return predictor;
+int16_t applyVolumeAndClamp(int32_t sample, uint8_t volPercent) {
+  int32_t scaled = (sample * (int32_t)volPercent) / 100;
+  if (scaled > 32767) scaled = 32767;
+  else if (scaled < -32768) scaled = -32768;
+  return (int16_t)scaled;
 }
 
 bool writeI2SAudio(int16_t* stereoSamples, size_t sampleCount) {
-  if (!audioReady || stereoSamples == nullptr || sampleCount == 0) return false;
-  // Non-const pointer hem ESP_I2S hem IDF suruculeriyle uyumludur.
   uint8_t* bytes = reinterpret_cast<uint8_t*>(stereoSamples);
   const size_t totalBytes = sampleCount * 2 * sizeof(int16_t);
-  // 16-bit stereo hizalama garantisi (4 byte kati)
   size_t offset = 0;
   uint8_t zeroWriteRetries = 0;
 
   while (offset < totalBytes) {
-#if YESIL_I2S_BACKEND == 3
+    size_t written = 0;
+#if YESIL_I2S_BACKEND_IDF_STD
     if (audioTxHandle == nullptr) {
       audioWriteErrors++;
       return false;
     }
-    size_t written = 0;
-    const esp_err_t result = i2s_channel_write(
+    const esp_err_t res = i2s_channel_write(
       audioTxHandle,
       bytes + offset,
       totalBytes - offset,
       &written,
-      pdMS_TO_TICKS(AUDIO_WRITE_TIMEOUT_MS)
+      pdMS_TO_TICKS(500)
     );
-    if (result != ESP_OK) {
+    if (res != ESP_OK) {
       audioWriteErrors++;
       return false;
     }
-    if (written == 0) {
-      zeroWriteRetries++;
-      if (zeroWriteRetries > 10) {
-        audioWriteErrors++;
-        return false;
-      }
-      vTaskDelay(pdMS_TO_TICKS(2));
-      continue;
+#elif YESIL_I2S_BACKEND_ESP_I2S
+    written = audioI2S.write(bytes + offset, totalBytes - offset);
+#else
+    const esp_err_t res = i2s_write(
+      I2S_NUM_0,
+      bytes + offset,
+      totalBytes - offset,
+      &written,
+      pdMS_TO_TICKS(500)
+    );
+    if (res != ESP_OK) {
+      audioWriteErrors++;
+      return false;
     }
-    if (written < (totalBytes - offset)) {
-      audioPartialWrites++;
-    }
-    zeroWriteRetries = 0;
-    offset += written;
-#elif YESIL_I2S_BACKEND == 2
-    const size_t written = audioI2S.write(bytes + offset, totalBytes - offset);
+#endif
+
     if (written == 0) {
       zeroWriteRetries++;
       if (zeroWriteRetries > 20) {
@@ -600,324 +472,312 @@ bool writeI2SAudio(int16_t* stereoSamples, size_t sampleCount) {
     }
     zeroWriteRetries = 0;
     offset += written;
-#else
-    size_t written = 0;
-    const esp_err_t result = i2s_write(
-      I2S_NUM_0,
-      bytes + offset,
-      totalBytes - offset,
-      &written,
-      pdMS_TO_TICKS(AUDIO_WRITE_TIMEOUT_MS)
-    );
-    if (result != ESP_OK) {
-      audioWriteErrors++;
-      return false;
-    }
-    if (written == 0) {
-      zeroWriteRetries++;
-      if (zeroWriteRetries > 10) {
-        audioWriteErrors++;
-        return false;
-      }
-      vTaskDelay(pdMS_TO_TICKS(2));
-      continue;
-    }
-    if (written < (totalBytes - offset)) {
-      audioPartialWrites++;
-    }
-    zeroWriteRetries = 0;
-    offset += written;
-#endif
   }
   return true;
 }
 
-void writeSilenceBlocks(size_t blockCount) {
-  memset(gAudioStereoBuffer, 0, sizeof(gAudioStereoBuffer));
+void writeSilenceBlocks(int16_t* stereoBuffer, size_t blockCount) {
+  memset(stereoBuffer, 0, AUDIO_BLOCK_SAMPLES * 2 * sizeof(int16_t));
   for (size_t i = 0; i < blockCount; ++i) {
-    if (!writeI2SAudio(gAudioStereoBuffer, AUDIO_BLOCK_SAMPLES)) {
+    if (!writeI2SAudio(stereoBuffer, AUDIO_BLOCK_SAMPLES)) {
       break;
     }
   }
 }
 
-void playAudioPromptNow(uint8_t promptId) {
-  if (!audioReady || promptId >= PROMPT_COUNT) return;
-
-  const AudioPromptClip& clip = AUDIO_PROMPTS[promptId];
-  if (clip.data == nullptr || clip.sampleCount == 0 || clip.packedBytes == 0) return;
-
-  int16_t predictor = clip.initialPredictor;
-  int stepIndex = constrain((int)clip.initialIndex, 0, 88);
-  uint32_t samplePosition = 0;
-  uint16_t peakAbs = 0;
-  uint16_t clampedCount = 0;
-  const uint32_t lastIdx = clip.sampleCount - 1;
-
-  audioAbortRequested = false;
-  audioPlaying = true;
-  activeAudioClipIndex = (int16_t)promptId;
-  lastAudioClipIndex = (int16_t)promptId;
-
-  // MAX98357A uyanis citirtisini onlemek icin klip oncesi kisa sessizlik (~16 ms)
-  writeSilenceBlocks(AUDIO_PREROLL_BLOCKS);
-
-  while (samplePosition < clip.sampleCount && !audioAbortRequested) {
-    const uint32_t remaining = clip.sampleCount - samplePosition;
-    const size_t thisBlock = (remaining < (uint32_t)AUDIO_BLOCK_SAMPLES)
-      ? (size_t)remaining
-      : AUDIO_BLOCK_SAMPLES;
-
-    const int32_t vol = constrain((int32_t)audioVolumePercent, 0, 100);
-    size_t generated = 0;
-    bool hitDataEnd = false;
-
-    for (size_t i = 0; i < thisBlock; ++i) {
-      int16_t sample;
-      if (samplePosition == 0) {
-        sample = predictor;
-      } else {
-        const uint32_t nibblePosition = samplePosition - 1;
-        const uint32_t byteIndex = nibblePosition >> 1;
-        if (byteIndex >= clip.packedBytes) {
-          hitDataEnd = true;
-          break;
-        }
-        const uint8_t packed = pgm_read_byte(clip.data + byteIndex);
-        // audio_prompts.h: dusuk nibble ilk, yuksek nibble ikinci (Python DSP analiziyle dogrulandi).
-        const uint8_t code = (nibblePosition & 1) ? (packed >> 4) : (packed & 0x0F);
-        sample = decodeImaNibble(code, predictor, stepIndex, &clampedCount);
-      }
-
-      const int32_t absSample = (sample < 0) ? -((int32_t)sample) : (int32_t)sample;
-      if (absSample > (int32_t)peakAbs) {
-        peakAbs = (absSample > 32767) ? 32767 : (uint16_t)absSample;
-      }
-
-      // Baslangic/bitis citirtilarini onlemek icin 8 ms yumusak lineer fade-in/fade-out
-      int32_t env = 256;
-      if (samplePosition < AUDIO_FADE_SAMPLES) {
-        env = ((int32_t)samplePosition * 256) / (int32_t)AUDIO_FADE_SAMPLES;
-      } else if ((lastIdx - samplePosition) < AUDIO_FADE_SAMPLES) {
-        env = ((int32_t)(lastIdx - samplePosition) * 256) / (int32_t)AUDIO_FADE_SAMPLES;
-      }
-
-      // Tek bolme islemiyle yuksek hassasiyetli olcekleme (cift yuvarlama gurultusunu onler)
-      // 32768 * 100 * 256 = 838,860,800 < INT32_MAX (tasma olmaz).
-      const int32_t scaled = ((int32_t)sample * vol * env) / 25600;
-      const int16_t outputSample = (int16_t)constrain(scaled, -32768, 32767);
-      // MAX98357A varsayilan mono-mix modunda; iki I2S kanalina ayni ornek yazilir.
-      gAudioStereoBuffer[i * 2] = outputSample;
-      gAudioStereoBuffer[i * 2 + 1] = outputSample;
-      samplePosition++;
-      generated++;
-    }
-
-    if (generated > 0 && !writeI2SAudio(gAudioStereoBuffer, generated)) {
-      Serial.println("[AUDIO] I2S veri yazma hatasi.");
-      break;
-    }
-
-    if (hitDataEnd) {
-      break;
-    }
-  }
-
-  // Klip sonu DMA temizligi + anonslar arasi kontrollu sessizlik (~64 ms)
-  writeSilenceBlocks(AUDIO_SILENCE_BLOCKS);
-  lastClipPeak = peakAbs;
-  lastClipClamped = clampedCount;
-  activeAudioClipIndex = -1;
-  audioPlaying = false;
-  if (!audioAbortRequested && samplePosition >= clip.sampleCount) {
-    audioClipsPlayed++;
-  }
+void resetPcmRing(bool startActive) {
+  portENTER_CRITICAL(&pcmMux);
+  pcmHead = 0;
+  pcmTail = 0;
+  pcmCount = 0;
+  pcmStreamActive = startActive;
+  pcmStreamEof = false;
+  pcmHasCarryByte = false;
+  pcmCarryByte = 0;
+  pcmLastChunkMs = millis();
+  pcmStreamGen++;
+  portEXIT_CRITICAL(&pcmMux);
 }
 
-void playSineToneNow(uint16_t freqHz, uint16_t durationMs, uint8_t volumeOverride) {
+void stopAudioStream() {
+  portENTER_CRITICAL(&pcmMux);
+  pcmStreamActive = false;
+  pcmStreamEof = true;
+  pcmHead = 0;
+  pcmTail = 0;
+  pcmCount = 0;
+  pcmHasCarryByte = false;
+  pcmCarryByte = 0;
+  pcmStreamGen++;
+  portEXIT_CRITICAL(&pcmMux);
+}
+
+bool pushPcmSamplesWithWait(const int16_t* samples, size_t count, uint32_t expectedGen) {
+  size_t pushed = 0;
+  const unsigned long startWait = millis();
+
+  while (pushed < count) {
+    bool aborted = false;
+    size_t chunk = 0;
+
+    portENTER_CRITICAL(&pcmMux);
+    if (!pcmStreamActive || pcmStreamGen != expectedGen) {
+      aborted = true;
+    } else {
+      const size_t freeSpace = PCM_RING_SAMPLES - pcmCount;
+      const size_t remaining = count - pushed;
+      chunk = (remaining < freeSpace) ? remaining : freeSpace;
+      for (size_t i = 0; i < chunk; ++i) {
+        pcmRingBuf[pcmHead] = samples[pushed + i];
+        pcmHead = (pcmHead + 1) % PCM_RING_SAMPLES;
+      }
+      pcmCount += chunk;
+      pcmLastChunkMs = millis();
+    }
+    portEXIT_CRITICAL(&pcmMux);
+
+    if (aborted) return false;
+
+    if (chunk > 0) {
+      pushed += chunk;
+      continue;
+    }
+
+    if (millis() - startWait > PCM_UPLOAD_WAIT_MS) {
+      audioStreamDrops += (uint32_t)(count - pushed);
+      return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
+  return true;
+}
+
+size_t popPcmSamples(
+  int16_t* outSamples,
+  size_t maxCount,
+  bool& streamActive,
+  bool& streamEof,
+  bool& isFinalBlock,
+  uint32_t& genOut
+) {
+  size_t popped = 0;
+  portENTER_CRITICAL(&pcmMux);
+  genOut = pcmStreamGen;
+  streamActive = pcmStreamActive;
+  streamEof = pcmStreamEof;
+  const size_t take = (pcmCount < maxCount) ? pcmCount : maxCount;
+  for (size_t i = 0; i < take; ++i) {
+    outSamples[i] = pcmRingBuf[pcmTail];
+    pcmTail = (pcmTail + 1) % PCM_RING_SAMPLES;
+  }
+  pcmCount -= take;
+  popped = take;
+  isFinalBlock = (streamEof && pcmCount == 0);
+  if (popped == 0 && streamEof) {
+    pcmStreamActive = false;
+  }
+  portEXIT_CRITICAL(&pcmMux);
+  return popped;
+}
+
+// Donanim testi: 1000 Hz, yumusak fade-in/out ile bip. Uygulama/Wi-Fi'den bagimsizdir.
+void playBeepNow(uint16_t freqHz, uint16_t durationMs) {
   if (!audioReady) return;
-  const uint32_t safeFreq = constrain((int)freqHz, 120, 4000);
-  const uint32_t safeMs = constrain((int)durationMs, 40, 3000);
-  const uint32_t totalSamples = (AUDIO_SAMPLE_RATE * safeMs) / 1000UL;
-  const uint32_t lastIdx = (totalSamples > 0) ? (totalSamples - 1) : 0;
-  const float phaseStep = (2.0f * PI * (float)safeFreq) / (float)AUDIO_SAMPLE_RATE;
-  const int32_t baseVol = (volumeOverride <= 100)
-    ? (int32_t)volumeOverride
-    : min((int32_t)audioVolumePercent, (int32_t)AUDIO_BEEP_MAX_VOL);
-  float phase = 0.0f;
-  uint32_t produced = 0;
+  if (freqHz < 200 || freqHz > 4000) freqHz = 1000;
+  if (durationMs < 80 || durationMs > 2500) durationMs = 600;
 
-  audioAbortRequested = false;
+  static int16_t buf[AUDIO_BLOCK_SAMPLES * 2];
+  const uint32_t totalSamples = ((uint32_t)AUDIO_SAMPLE_RATE * durationMs) / 1000;
+  const uint32_t calcHalf = AUDIO_SAMPLE_RATE / ((uint32_t)freqHz * 2U);
+  const uint32_t halfPeriod = (calcHalf > 1U) ? calcHalf : 1U;
+  const uint8_t vol = audioVolumePercent;
+
+  if (audioMutex != nullptr) xSemaphoreTake(audioMutex, portMAX_DELAY);
   audioPlaying = true;
-  activeAudioClipIndex = -2;
-  lastAudioClipIndex = -2;
+  writeSilenceBlocks(buf, AUDIO_PREROLL_BLOCKS);
 
-  writeSilenceBlocks(AUDIO_PREROLL_BLOCKS);
-
-  while (produced < totalSamples && !audioAbortRequested) {
-    const uint32_t remaining = totalSamples - produced;
-    const size_t thisBlock = (remaining < (uint32_t)AUDIO_BLOCK_SAMPLES)
-      ? (size_t)remaining
-      : AUDIO_BLOCK_SAMPLES;
-
-    for (size_t i = 0; i < thisBlock; ++i) {
-      int32_t env = 256;
-      if (produced < AUDIO_FADE_SAMPLES) {
-        env = ((int32_t)produced * 256) / (int32_t)AUDIO_FADE_SAMPLES;
-      } else if ((lastIdx - produced) < AUDIO_FADE_SAMPLES) {
-        env = ((int32_t)(lastIdx - produced) * 256) / (int32_t)AUDIO_FADE_SAMPLES;
+  uint32_t pos = 0;
+  while (pos < totalSamples) {
+    const uint32_t rem = totalSamples - pos;
+    const size_t n = (rem < AUDIO_BLOCK_SAMPLES) ? (size_t)rem : AUDIO_BLOCK_SAMPLES;
+    for (size_t i = 0; i < n; ++i) {
+      const uint32_t sIdx = pos + i;
+      int32_t raw = ((sIdx / halfPeriod) % 2) ? 16000 : -16000;
+      if (sIdx < AUDIO_FADE_SAMPLES) {
+        raw = (raw * (int32_t)sIdx) / (int32_t)AUDIO_FADE_SAMPLES;
+      } else if (totalSamples - sIdx <= AUDIO_FADE_SAMPLES) {
+        const int32_t tail = (int32_t)(totalSamples - sIdx);
+        raw = (raw * tail) / (int32_t)AUDIO_FADE_SAMPLES;
       }
-      // Temiz headroom: sinus genligi 16000 (~-6.2 dBFS), dusuk/temiz test seviyesi
-      const int32_t raw = (int32_t)(sinf(phase) * 16000.0f);
-      const int32_t scaled = (raw * baseVol * env) / 25600;
-      const int16_t out = (int16_t)constrain(scaled, -32768, 32767);
-      gAudioStereoBuffer[i * 2] = out;
-      gAudioStereoBuffer[i * 2 + 1] = out;
-      phase += phaseStep;
-      if (phase >= 2.0f * PI) phase -= 2.0f * PI;
-      produced++;
+      const int16_t out = applyVolumeAndClamp(raw, vol);
+      buf[i * 2] = out;
+      buf[i * 2 + 1] = out;
     }
-
-    if (!writeI2SAudio(gAudioStereoBuffer, thisBlock)) {
+    if (!writeI2SAudio(buf, n)) {
       break;
     }
+    pos += n;
   }
 
-  writeSilenceBlocks(AUDIO_SILENCE_BLOCKS);
-  activeAudioClipIndex = -1;
+  writeSilenceBlocks(buf, AUDIO_SILENCE_BLOCKS);
   audioPlaying = false;
+  if (audioMutex != nullptr) xSemaphoreGive(audioMutex);
 }
 
+void queueBeep(uint16_t freqHz, uint16_t durationMs) {
+  if (!audioReady || audioBeepQueue == nullptr) return;
+  AudioBeepCmd cmd = { freqHz, durationMs };
+  xQueueSend(audioBeepQueue, &cmd, 0);
+}
+
+// Halka tampondan gelen PCM akisini I2S'e kesintisiz aktarir (Core 1, oncelik 3).
 void audioPlaybackTask(void* parameter) {
   (void)parameter;
-  AudioCommand cmd;
+  static int16_t monoBuf[AUDIO_BLOCK_SAMPLES];
+  static int16_t stereoBuf[AUDIO_BLOCK_SAMPLES * 2];
+
+  bool inStream = false;
+  uint32_t activeGen = 0;
+  size_t fadeInPos = 0;
+  int16_t lastOutSample = 0;
+
   for (;;) {
-    if (xQueueReceive(audioQueue, &cmd, portMAX_DELAY) == pdTRUE) {
-      // Mutex sayesinde I2S ve paylasimli tampona eszamanli erisim imkansizdir.
-      if (audioMutex == nullptr || xSemaphoreTake(audioMutex, portMAX_DELAY) == pdTRUE) {
-        if (cmd.kind == AUDIO_CMD_CLIP) {
-          playAudioPromptNow(cmd.promptId);
-        } else if (cmd.kind == AUDIO_CMD_TONE) {
-          playSineToneNow(cmd.freqHz, cmd.durationMs, cmd.volumeOverride);
-        }
-        if (audioMutex != nullptr) {
-          xSemaphoreGive(audioMutex);
-        }
+    // 1) PCM akisi aktifse oncelikle onu cal
+    bool streamActive = false;
+    bool streamEof = false;
+    bool isFinalBlock = false;
+    uint32_t gen = 0;
+    const size_t got = popPcmSamples(monoBuf, AUDIO_BLOCK_SAMPLES, streamActive, streamEof, isFinalBlock, gen);
+
+    if (got > 0) {
+      if (!inStream) {
+        inStream = true;
+        activeGen = gen;
+        fadeInPos = 0;
+        lastOutSample = 0;
+        if (audioMutex != nullptr) xSemaphoreTake(audioMutex, portMAX_DELAY);
+        audioPlaying = true;
+        writeSilenceBlocks(stereoBuf, AUDIO_PREROLL_BLOCKS);
+      } else if (activeGen != gen) {
+        // Yeni bir akis mevcut akisi devraldi; mutex zaten bu gorevde oldugundan tekrar alinmaz.
+        activeGen = gen;
+        fadeInPos = 0;
+        lastOutSample = 0;
       }
+
+      const uint8_t vol = audioVolumePercent;
+      for (size_t i = 0; i < got; ++i) {
+        int32_t sample = (int32_t)monoBuf[i];
+        if (fadeInPos < AUDIO_FADE_SAMPLES) {
+          sample = (sample * (int32_t)fadeInPos) / (int32_t)AUDIO_FADE_SAMPLES;
+          fadeInPos++;
+        }
+        if (isFinalBlock) {
+          const size_t tailRem = got - i;
+          if (tailRem <= AUDIO_FADE_SAMPLES) {
+            sample = (sample * (int32_t)tailRem) / (int32_t)AUDIO_FADE_SAMPLES;
+          }
+        }
+        const int16_t out = applyVolumeAndClamp(sample, vol);
+        lastOutSample = out;
+        stereoBuf[i * 2] = out;
+        stereoBuf[i * 2 + 1] = out;
+      }
+
+      if (!writeI2SAudio(stereoBuf, got)) {
+        Serial.println("[AUDIO] I2S akis yazma hatasi.");
+        stopAudioStream();
+      }
+      continue;
+    }
+
+    // 2) Akis bittiyse yumusak kuyruk ve DMA temizligi
+    if (inStream) {
+      const bool timedOut = (millis() - pcmLastChunkMs > PCM_STREAM_IDLE_STOP_MS);
+      if (streamEof || !streamActive || timedOut) {
+        if (lastOutSample != 0) {
+          for (size_t i = 0; i < AUDIO_FADE_SAMPLES; ++i) {
+            const int16_t ramp = (int16_t)(((int32_t)lastOutSample * (int32_t)(AUDIO_FADE_SAMPLES - i)) / (int32_t)AUDIO_FADE_SAMPLES);
+            stereoBuf[i * 2] = ramp;
+            stereoBuf[i * 2 + 1] = ramp;
+          }
+          writeI2SAudio(stereoBuf, AUDIO_FADE_SAMPLES);
+        }
+        writeSilenceBlocks(stereoBuf, AUDIO_SILENCE_BLOCKS);
+        audioClipsPlayed++;
+        audioPlaying = false;
+        inStream = false;
+        lastOutSample = 0;
+        if (timedOut) {
+          stopAudioStream();
+        }
+        if (audioMutex != nullptr) xSemaphoreGive(audioMutex);
+        continue;
+      }
+      // Halka tampon gecici bosaldi; bir sonraki ag paketi icin kisa bekle
+      vTaskDelay(pdMS_TO_TICKS(2));
+      continue;
+    }
+
+    // 3) Akis yokken donanim bip testi istegi var mi?
+    AudioBeepCmd cmd;
+    if (audioBeepQueue != nullptr && xQueueReceive(audioBeepQueue, &cmd, pdMS_TO_TICKS(10)) == pdTRUE) {
+      playBeepNow(cmd.freqHz, cmd.durationMs);
     }
   }
 }
 
+// Web uygulamasindan bu anonsun PCM verisini gondermesini ister (/status -> audioRequestClip/Seq)
 void queueAudio(AudioPromptId promptId) {
-  if (!audioReady || audioQueue == nullptr) {
-    Serial.println("[AUDIO] Ses sistemi hazir degil; mesaj atlandi.");
-    return;
-  }
-  AudioCommand cmd = {};
-  cmd.kind = AUDIO_CMD_CLIP;
-  cmd.promptId = (uint8_t)promptId;
-  cmd.volumeOverride = 0xFF;
-  if (xQueueSend(audioQueue, &cmd, 0) != pdTRUE) {
-    Serial.println("[AUDIO] Ses kuyrugu dolu; mesaj atlandi.");
-  }
-}
-
-void queueTone(uint16_t freqHz, uint16_t durationMs, uint8_t volumeOverride = 0xFF) {
-  if (!audioReady || audioQueue == nullptr) return;
-  AudioCommand cmd = {};
-  cmd.kind = AUDIO_CMD_TONE;
-  cmd.freqHz = freqHz;
-  cmd.durationMs = durationMs;
-  cmd.volumeOverride = volumeOverride;
-  if (xQueueSend(audioQueue, &cmd, 0) != pdTRUE) {
-    Serial.println("[AUDIO] Ses kuyrugu dolu; ton atlandi.");
-  }
-}
-
-void stopAudioNow() {
-  audioAbortRequested = true;
-  if (audioQueue != nullptr) {
-    xQueueReset(audioQueue);
-  }
-}
-
-uint8_t getAudioQueueDepth() {
-  if (audioQueue == nullptr) return 0;
-  return (uint8_t)uxQueueMessagesWaiting(audioQueue);
-}
-
-uint32_t getTotalPromptBytes() {
-  uint32_t sum = 0;
-  for (uint8_t i = 0; i < PROMPT_COUNT; ++i) {
-    sum += AUDIO_PROMPTS[i].packedBytes;
-  }
-  return sum;
-}
-
-uint32_t getTotalPromptSamples() {
-  uint32_t sum = 0;
-  for (uint8_t i = 0; i < PROMPT_COUNT; ++i) {
-    sum += AUDIO_PROMPTS[i].sampleCount;
-  }
-  return sum;
-}
-
-void printAudioClipInventory() {
-  Serial.println("---------- GOMULU SES ENVANTERI (audio_prompts.h) ----------");
-  uint32_t totalBytes = 0;
-  uint32_t totalSamples = 0;
-  for (uint8_t i = 0; i < PROMPT_COUNT; ++i) {
-    const AudioPromptClip& c = AUDIO_PROMPTS[i];
-    const float sec = (float)c.sampleCount / (float)AUDIO_SAMPLE_RATE;
-    totalBytes += c.packedBytes;
-    totalSamples += c.sampleCount;
-    Serial.printf("  [%u] %-13s | %-14s | %6lu byte | %.2f sn\n",
-                  (unsigned)i, PROMPT_NAMES[i], PROMPT_LABELS_TR[i],
-                  (unsigned long)c.packedBytes, sec);
-  }
-  Serial.printf("  TOPLAM: %u klip | %lu byte (%.1f KiB) | %.2f sn\n",
-                (unsigned)PROMPT_COUNT, (unsigned long)totalBytes,
-                (float)totalBytes / 1024.0f,
-                (float)totalSamples / (float)AUDIO_SAMPLE_RATE);
-  Serial.println("------------------------------------------------------------");
+  if (promptId >= PROMPT_COUNT) return;
+  lastEventPrompt = (int)promptId;
+  lastEventPromptMs = millis();
+  audioRequestClip = PROMPT_NAMES[promptId];
+  audioRequestSeq++;
+  Serial.print("[AUDIO] Uygulamadan anons istendi: ");
+  Serial.print(audioRequestClip);
+  Serial.print(" (seq=");
+  Serial.print(audioRequestSeq);
+  Serial.println(")");
 }
 
 void setupAudio() {
   Serial.println("[AUDIO] MAX98357A I2S baslatiliyor...");
-  Serial.printf("[AUDIO] Surucu modu: %s\n", I2S_API_NAME);
+  Serial.print("[AUDIO] Surucu modu: ");
+  Serial.println(i2sBackendName());
 
-#if YESIL_I2S_BACKEND == 3
-  i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-  chan_cfg.dma_desc_num = AUDIO_DMA_BUF_COUNT;
-  chan_cfg.dma_frame_num = AUDIO_DMA_BUF_LEN;
-  chan_cfg.auto_clear = true; // Tampon bosalirsa eski sesi tekrarlamak yerine sifir (sessizlik) gonder
+#if YESIL_I2S_BACKEND_IDF_STD
+  i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+  chanCfg.dma_desc_num = AUDIO_DMA_BUF_COUNT;
+  chanCfg.dma_frame_num = AUDIO_DMA_BUF_LEN;
+  chanCfg.auto_clear = true;
 
-  if (i2s_new_channel(&chan_cfg, &audioTxHandle, nullptr) == ESP_OK) {
-    i2s_std_config_t std_cfg = {};
-    std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE);
-    std_cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-    std_cfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
-    std_cfg.gpio_cfg.bclk = (gpio_num_t)I2S_BCLK_PIN;
-    std_cfg.gpio_cfg.ws   = (gpio_num_t)I2S_LRC_PIN;
-    std_cfg.gpio_cfg.dout = (gpio_num_t)I2S_DOUT_PIN;
-    std_cfg.gpio_cfg.din  = I2S_GPIO_UNUSED;
-    std_cfg.gpio_cfg.invert_flags.mclk_inv = false;
-    std_cfg.gpio_cfg.invert_flags.bclk_inv = false;
-    std_cfg.gpio_cfg.invert_flags.ws_inv   = false;
+  if (i2s_new_channel(&chanCfg, &audioTxHandle, nullptr) == ESP_OK) {
+    i2s_std_config_t stdCfg = {};
+    stdCfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE);
+    stdCfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    stdCfg.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
+    stdCfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+    stdCfg.gpio_cfg.bclk = (gpio_num_t)I2S_BCLK_PIN;
+    stdCfg.gpio_cfg.ws = (gpio_num_t)I2S_LRC_PIN;
+    stdCfg.gpio_cfg.dout = (gpio_num_t)I2S_DOUT_PIN;
+    stdCfg.gpio_cfg.din = I2S_GPIO_UNUSED;
+    stdCfg.gpio_cfg.invert_flags.mclk_inv = false;
+    stdCfg.gpio_cfg.invert_flags.bclk_inv = false;
+    stdCfg.gpio_cfg.invert_flags.ws_inv = false;
 
-    if (i2s_channel_init_std_mode(audioTxHandle, &std_cfg) == ESP_OK &&
+    if (i2s_channel_init_std_mode(audioTxHandle, &stdCfg) == ESP_OK &&
         i2s_channel_enable(audioTxHandle) == ESP_OK) {
       audioReady = true;
     } else {
-      audioReady = false;
       i2s_del_channel(audioTxHandle);
       audioTxHandle = nullptr;
+      audioReady = false;
     }
   } else {
     audioReady = false;
-    audioTxHandle = nullptr;
   }
-#elif YESIL_I2S_BACKEND == 2
+#elif YESIL_I2S_BACKEND_ESP_I2S
   audioI2S.setPins(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN);
   audioReady = audioI2S.begin(
     I2S_MODE_STD,
@@ -954,8 +814,7 @@ void setupAudio() {
   pins.data_out_num = I2S_DOUT_PIN;
   pins.data_in_num = I2S_PIN_NO_CHANGE;
 
-  const esp_err_t installResult = i2s_driver_install(I2S_NUM_0, &config, 0, nullptr);
-  if (installResult == ESP_OK) {
+  if (i2s_driver_install(I2S_NUM_0, &config, 0, nullptr) == ESP_OK) {
     audioReady = (i2s_set_pin(I2S_NUM_0, &pins) == ESP_OK);
     if (audioReady) {
       i2s_zero_dma_buffer(I2S_NUM_0);
@@ -966,58 +825,45 @@ void setupAudio() {
 #endif
 
   if (!audioReady) {
-    Serial.println("[AUDIO] HATA: I2S baslatilamadi. ESP32 Arduino core surumunu kontrol edin.");
+    Serial.println("[AUDIO] I2S baslatilamadi. ESP32 Arduino core surumunu kontrol edin.");
     return;
   }
-
-  // Baslangic DMA tamponunu temiz sessizlikle doldur (acilis tik sesini onler)
-  writeSilenceBlocks(2);
 
   audioMutex = xSemaphoreCreateMutex();
-  if (audioMutex == nullptr) {
+  audioBeepQueue = xQueueCreate(AUDIO_CMD_QUEUE_LEN, sizeof(AudioBeepCmd));
+  if (audioMutex == nullptr || audioBeepQueue == nullptr) {
     audioReady = false;
-    Serial.println("[AUDIO] HATA: Ses mutex icin bellek ayrilamadi.");
+    Serial.println("[AUDIO] Ses senkronizasyon nesneleri olusturulamadi.");
     return;
   }
 
-  audioQueue = xQueueCreate(AUDIO_QUEUE_LENGTH, sizeof(AudioCommand));
-  if (audioQueue == nullptr) {
-    audioReady = false;
-    vSemaphoreDelete(audioMutex);
-    audioMutex = nullptr;
-    Serial.println("[AUDIO] HATA: Ses kuyrugu icin bellek ayrilamadi.");
-    return;
-  }
-
+  // Ses gorevi Core 1, oncelik 3 (Wi-Fi Core 0 kesmelerinden izole)
   const BaseType_t taskResult = xTaskCreatePinnedToCore(
     audioPlaybackTask,
     "audioPlayback",
     AUDIO_TASK_STACK,
     nullptr,
-    AUDIO_TASK_PRIORITY,
+    3,
     &audioTaskHandle,
-    AUDIO_TASK_CORE
+    1
   );
   if (taskResult != pdPASS) {
     audioReady = false;
-    vQueueDelete(audioQueue);
-    audioQueue = nullptr;
+    vQueueDelete(audioBeepQueue);
+    audioBeepQueue = nullptr;
     vSemaphoreDelete(audioMutex);
     audioMutex = nullptr;
-    Serial.println("[AUDIO] HATA: Ses gorevi baslatilamadi.");
+    Serial.println("[AUDIO] Ses gorevi baslatilamadi.");
     return;
   }
 
-  Serial.printf("[AUDIO] MAX98357A hazir | BCLK=%u LRC=%u DIN=%u | %lu Hz | Ses=%%%u | DMA=%lux%lu (%lu ms) | Core=%d Prio=%u\n",
-                I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN,
-                (unsigned long)AUDIO_SAMPLE_RATE, (unsigned)audioVolumePercent,
-                (unsigned long)AUDIO_DMA_BUF_COUNT, (unsigned long)AUDIO_DMA_BUF_LEN,
-                (unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE),
-                (int)AUDIO_TASK_CORE, (unsigned)AUDIO_TASK_PRIORITY);
+  Serial.print("[AUDIO] MAX98357A hazir. BCLK=25, LRC=26, DIN=16, 16kHz, vol=%");
+  Serial.println(audioVolumePercent);
+  Serial.println("[AUDIO] Sesler uygulamadan POST /audio-upload (PCM s16le) olarak alinir.");
 }
 
 // ============================================================
-// 6B) IR, RFID, WI-FI VE DURUM YARDIMCILARI
+// 6B) IR, RFID VE DURUM YARDIMCILARI
 // ============================================================
 void sampleIrSensor(bool trackFlip) {
   int votes = 0;
@@ -1073,30 +919,40 @@ void applyReadyOrFullState() {
 
 String wifiStatusText() {
   switch (WiFi.status()) {
-    case WL_CONNECTED:       return "CONNECTED";
-    case WL_NO_SSID_AVAIL:   return "SSID_NOT_FOUND";
-    case WL_CONNECT_FAILED:  return "CONNECT_FAILED";
+    case WL_CONNECTED: return "CONNECTED";
+    case WL_NO_SSID_AVAIL: return "SSID_NOT_FOUND";
+    case WL_CONNECT_FAILED: return "CONNECT_FAILED";
     case WL_CONNECTION_LOST: return "CONNECTION_LOST";
-    case WL_DISCONNECTED:    return "DISCONNECTED";
-    case WL_IDLE_STATUS:     return "IDLE";
-    default:                 return "UNKNOWN";
+    case WL_DISCONNECTED: return "DISCONNECTED";
+    case WL_IDLE_STATUS: return "IDLE";
+    default: return "UNKNOWN";
   }
 }
 
 void printWifiDetails() {
   if (WiFi.status() == WL_CONNECTED) {
-    const IPAddress ip = WiFi.localIP();
     Serial.println("[WIFI] BAGLANTI BASARILI");
-    Serial.print  ("[WIFI] SSID      : "); Serial.println(WiFi.SSID());
-    Serial.print  ("[WIFI] IP ADRESI : "); Serial.println(ip);
-    Serial.print  ("[WIFI] MAC       : "); Serial.println(WiFi.macAddress());
-    Serial.print  ("[WIFI] RSSI      : "); Serial.print(WiFi.RSSI()); Serial.println(" dBm");
-    Serial.print  ("[WIFI] PANEL     : http://"); Serial.print(ip); Serial.println("/");
-    Serial.print  ("[WIFI] STATUS    : http://"); Serial.print(ip); Serial.println("/status");
-    Serial.print  ("[WIFI] DIAG      : http://"); Serial.print(ip); Serial.println("/diagnostics");
-    Serial.print  ("[WIFI] SES TESTI : http://"); Serial.print(ip); Serial.println("/audio-test?clip=ready");
+    Serial.print("[WIFI] SSID: ");
+    Serial.println(WiFi.SSID());
+    Serial.print("[WIFI] IP ADRESI: ");
+    Serial.println(WiFi.localIP());
+    Serial.print("[WIFI] RSSI: ");
+    Serial.print(WiFi.RSSI());
+    Serial.println(" dBm");
+    Serial.print("[WIFI] WEB STATUS: http://");
+    Serial.print(WiFi.localIP());
+    Serial.println("/status");
+    Serial.print("[WIFI] DIAGNOSTICS: http://");
+    Serial.print(WiFi.localIP());
+    Serial.println("/diagnostics");
+    Serial.print("[WIFI] AUDIO UPLOAD: POST http://");
+    Serial.print(WiFi.localIP());
+    Serial.println("/audio-upload?clip=ready&rate=16000");
+    Serial.print("[WIFI] BEEP TEST: http://");
+    Serial.print(WiFi.localIP());
+    Serial.println("/audio-beep");
   } else {
-    Serial.print("[WIFI] BAGLANTI YOK | Durum: ");
+    Serial.print("[WIFI] BAGLANTI YOK. Durum: ");
     Serial.println(wifiStatusText());
   }
 }
@@ -1104,12 +960,8 @@ void printWifiDetails() {
 void connectWiFiAtStartup() {
   Serial.println();
   Serial.println("[WIFI] Ag baglantisi baslatiliyor...");
-  Serial.print("[WIFI] Hedef SSID: ");
+  Serial.print("[WIFI] Baglanilacak SSID: ");
   Serial.println(WIFI_SSID);
-
-  if (String(WIFI_SSID) == "WIFI_ADINIZ" || String(WIFI_PASS) == "WIFI_SIFRENIZ") {
-    Serial.println("[WIFI] UYARI: Kod icindeki WIFI_SSID / WIFI_PASS alanlarini kendi 2.4 GHz aginizla doldurun.");
-  }
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
@@ -1127,13 +979,12 @@ void connectWiFiAtStartup() {
     wifiWasConnected = true;
     printWifiDetails();
     showLcd("WIFI BAGLANDI", WiFi.localIP().toString());
-    recordEvent("Wi-Fi baglandi: " + WiFi.localIP().toString());
   } else {
     wifiWasConnected = false;
-    Serial.println("[WIFI] 20 saniyede baglanti kurulamadi (2.4 GHz, SSID ve sifreyi kontrol edin).");
+    Serial.println("[WIFI] 20 saniyede baglanti kurulamadi.");
+    Serial.println("[WIFI] 2.4 GHz ag, SSID ve sifreyi kontrol edin.");
     printWifiDetails();
     showLcd("WIFI HATASI", "Tekrar denenecek");
-    recordEvent("Wi-Fi baglanamadi (" + wifiStatusText() + ")");
   }
   lastWifiRetryMs = millis();
 }
@@ -1143,18 +994,15 @@ void maintainWiFi() {
 
   if (connected && !wifiWasConnected) {
     wifiWasConnected = true;
-    wifiReconnects++;
     Serial.println("[WIFI] Yeniden baglandi.");
     printWifiDetails();
     showLcd("WIFI BAGLANDI", WiFi.localIP().toString());
-    recordEvent("Wi-Fi yeniden baglandi");
     queueAudio(PROMPT_READY);
   }
 
   if (!connected && wifiWasConnected) {
     wifiWasConnected = false;
     Serial.println("[WIFI] Baglanti kesildi.");
-    recordEvent("Wi-Fi baglantisi kesildi");
     queueAudio(PROMPT_WIFI);
   }
 
@@ -1167,230 +1015,50 @@ void maintainWiFi() {
 }
 
 void printBootDiagnostics() {
-  const uint32_t flashMb = ESP.getFlashChipSize() / (1024UL * 1024UL);
-  const uint32_t sketchKb = ESP.getSketchSize() / 1024UL;
-  const uint32_t freeSketchKb = ESP.getFreeSketchSpace() / 1024UL;
-  const uint32_t heapKb = ESP.getFreeHeap() / 1024UL;
-  const uint32_t minHeapKb = ESP.getMinFreeHeap() / 1024UL;
-
   Serial.println();
-  Serial.println("================ SISTEM VE DONANIM RAPORU ================");
-  Serial.printf("  Firmware   : %s\n", FIRMWARE_VERSION);
-  Serial.printf("  Cip        : %s (rev %d, %d cekirdek @ %u MHz)\n",
-                ESP.getChipModel(), (int)ESP.getChipRevision(),
-                (int)ESP.getChipCores(), (unsigned)ESP.getCpuFreqMHz());
-  Serial.printf("  Core / SDK : Arduino-ESP32 %s | IDF %s\n", ARDUINO_CORE_STR, ESP.getSdkVersion());
-  Serial.printf("  Reset Seb. : %s\n", resetReasonText(esp_reset_reason()));
-  Serial.printf("  Flash      : %lu MB | Sketch: %lu KB | Bos: %lu KB\n",
-                (unsigned long)flashMb, (unsigned long)sketchKb, (unsigned long)freeSketchKb);
-  Serial.printf("  Heap RAM   : Bos %lu KB | Minimum %lu KB\n",
-                (unsigned long)heapKb, (unsigned long)minHeapKb);
-  Serial.printf("  MAC Adresi : %s\n", WiFi.macAddress().c_str());
-  Serial.println("--------------------- DONANIM DURUMU ---------------------");
-  Serial.printf("  [SERVO] PET   GPIO13 : %s\n", petAttached ? "PWM BAGLI" : "BAGLANAMADI");
-  Serial.printf("  [SERVO] CAM   GPIO17 : %s\n", glassAttached ? "PWM BAGLI" : "BAGLANAMADI");
-  Serial.printf("  [SERVO] METAL GPIO4  : %s\n", metalAttached ? "PWM BAGLI" : "BAGLANAMADI");
-  Serial.printf("  [RFID]  MFRC522 SPI  : %s (VersionReg=0x%02X)\n",
-                rfidReady ? "OK" : "YANIT YOK", (unsigned)rfidVersion);
-  Serial.printf("  [LCD]   I2C 0x27     : %s\n", lcdReady ? "OK" : "YANIT YOK");
-  Serial.printf("  [IR]    GPIO14       : raw=%d (aktif=%s, engel=%s)\n",
-                digitalRead(IR_SENSOR_PIN),
-                irObstacleLevel == LOW ? "LOW" : "HIGH",
-                irBlocked ? "VAR" : "YOK");
-  Serial.printf("  [AUDIO] MAX98357A    : %s | API=%s | %lu Hz | Ses=%%%u\n",
-                audioReady ? "HAZIR" : "BAGLANAMADI",
-                I2S_API_NAME,
-                (unsigned long)AUDIO_SAMPLE_RATE,
-                (unsigned)audioVolumePercent);
-  Serial.printf("  [AUDIO] DMA / Gorev  : %lux%lu (%lu ms) | Fade=%lu ms | Bosluk=%lu ms | Core=%d Prio=%u\n",
-                (unsigned long)AUDIO_DMA_BUF_COUNT,
-                (unsigned long)AUDIO_DMA_BUF_LEN,
-                (unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE),
-                (unsigned long)((AUDIO_FADE_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE),
-                (unsigned long)((AUDIO_SILENCE_BLOCKS * AUDIO_BLOCK_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE),
-                (int)AUDIO_TASK_CORE,
-                (unsigned)AUDIO_TASK_PRIORITY);
-  Serial.println("==========================================================");
-  printAudioClipInventory();
-  Serial.println("[SERI] Komut listesi icin 'help' yazip Enter'a basin.");
+  Serial.println("========== DONANIM TESTI ==========");
+  Serial.print("[SERVO] PET GPIO13: ");
+  Serial.println(petAttached ? "PWM BAGLI" : "PWM BAGLANAMADI");
+  Serial.print("[SERVO] CAM GPIO17: ");
+  Serial.println(glassAttached ? "PWM BAGLI" : "PWM BAGLANAMADI");
+  Serial.print("[SERVO] METAL GPIO4: ");
+  Serial.println(metalAttached ? "PWM BAGLI" : "PWM BAGLANAMADI");
+  Serial.print("[RFID] VersionReg: 0x");
+  Serial.println(rfidVersion, HEX);
+  Serial.print("[RFID] Durum: ");
+  Serial.println(rfidReady ? "OK" : "KONTROL GEREKLI");
+  Serial.print("[LCD] I2C 0x27: ");
+  Serial.println(lcdReady ? "OK" : "YANIT YOK");
+  Serial.print("[IR] GPIO14 raw: ");
+  Serial.println(digitalRead(IR_SENSOR_PIN));
+  Serial.print("[AUDIO] MAX98357A I2S: ");
+  Serial.println(audioReady ? "HAZIR" : "BAGLANAMADI");
+  Serial.print("[AUDIO] Mod: PCM stream (audio_prompts.h yok) | Backend: ");
+  Serial.println(i2sBackendName());
+  Serial.println("[AUDIO] Seri komutlar: b = bip testi, s = ready iste, a = ses ozeti");
+  Serial.println("===================================");
 }
 
 // ============================================================
-// 7) DAHILI CANLI WEB KONTROL PANELI (GET / - CDN GEREKTIRMEZ)
+// 7) HTTP ENDPOINTLERI
 // ============================================================
-static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!doctype html>
-<html lang="tr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Yeşil Puan V2 · Wemos Kontrol Paneli</title>
-<style>
-*{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-body{margin:0;background:#f2f7f3;color:#143326;padding:16px}
-.wrap{max-width:980px;margin:0 auto}
-header{background:#123e2c;color:#fff;padding:16px 20px;border-radius:16px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
-header h1{margin:0;font-size:18px}
-header small{opacity:.8;display:block;margin-top:2px}
-.badge{padding:5px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#29b56f;color:#fff}
-.badge.warn{background:#d98b2b}.badge.err{background:#d95757}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px}
-.card{background:#fff;border:1px solid #d7e4da;border-radius:14px;padding:14px}
-.card h2{margin:0 0 10px;font-size:14px;color:#123e2c}
-.kv{display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px dashed #e6efe8}
-.kv:last-child{border:0}
-.kv b{font-family:ui-monospace,monospace}
-.btns{display:flex;flex-wrap:wrap;gap:7px}
-button{border:1px solid #c9dcd0;background:#eef6f0;color:#123e2c;padding:7px 11px;border-radius:9px;font-size:12px;font-weight:600;cursor:pointer}
-button:hover{background:#d8eee0}
-button.pri{background:#178653;color:#fff;border-color:#178653}
-button.red{background:#fff0f0;color:#a52828;border-color:#efc2c2}
-.row{display:flex;align-items:center;gap:10px;margin:8px 0}
-input[type=range]{flex:1;accent-color:#178653}
-#log{margin-top:12px;font-size:12px;font-family:ui-monospace,monospace;background:#10291e;color:#c9f2d7;padding:10px 12px;border-radius:10px;min-height:36px}
-</style>
-</head>
-<body>
-<div class="wrap">
-<header>
-  <div>
-    <h1>Yeşil Puan V2 · Wemos D1 R32 Kontrol Paneli</h1>
-    <small id="sub">Yükleniyor...</small>
-  </div>
-  <span id="stateBadge" class="badge">HAZIR</span>
-</header>
-<div class="grid">
-  <div class="card">
-    <h2>Sistem & Bellek</h2>
-    <div class="kv"><span>Çip / Hız</span><b id="chip">-</b></div>
-    <div class="kv"><span>Core / Reset</span><b id="core">-</b></div>
-    <div class="kv"><span>Çalışma Süresi</span><b id="uptime">-</b></div>
-    <div class="kv"><span>RAM (Boş / Min)</span><b id="heap">-</b></div>
-    <div class="kv"><span>Flash (Sketch / Boş)</span><b id="flash">-</b></div>
-    <div class="kv"><span>Wi-Fi RSSI</span><b id="rssi">-</b></div>
-    <div class="kv"><span>Son Olay</span><b id="lastEv">-</b></div>
-  </div>
-  <div class="card">
-    <h2>Donanım & Sensör</h2>
-    <div class="kv"><span>MFRC522 RFID</span><b id="rfid">-</b></div>
-    <div class="kv"><span>LCD 16x2 (0x27)</span><b id="lcd">-</b></div>
-    <div class="kv"><span>IR GPIO14</span><b id="ir">-</b></div>
-    <div class="kv"><span>MAX98357A I2S</span><b id="aud">-</b></div>
-    <div class="kv"><span>Çalınan Klip / Kuyruk</span><b id="audCnt">-</b></div>
-    <div class="kv"><span>RFID / Servo / Red</span><b id="opsCnt">-</b></div>
-    <div class="btns" style="margin-top:10px">
-      <button onclick="setIr('LOW')">IR Aktif: LOW</button>
-      <button onclick="setIr('HIGH')">IR Aktif: HIGH</button>
-    </div>
-  </div>
-  <div class="card">
-    <h2>3 Servo Bağımsız Test</h2>
-    <div class="kv"><span>PET (GPIO13)</span><b id="sp">-</b></div>
-    <div class="kv"><span>CAM (GPIO17)</span><b id="sg">-</b></div>
-    <div class="kv"><span>METAL (GPIO4)</span><b id="sm">-</b></div>
-    <div class="btns" style="margin-top:10px">
-      <button class="pri" onclick="servo('pet')">PET Test</button>
-      <button class="pri" onclick="servo('glass')">CAM Test</button>
-      <button class="pri" onclick="servo('metal')">METAL Test</button>
-    </div>
-    <div class="kv" style="margin-top:8px"><span>Son PWM</span><b id="pwm">-</b></div>
-  </div>
-  <div class="card">
-    <h2>MAX98357A Ses Kontrolü</h2>
-    <div class="row">
-      <span style="font-size:12px">Ses: <b id="volTxt">%42</b></span>
-      <input id="vol" type="range" min="0" max="100" value="42" oninput="volTxt.textContent='%'+this.value" onchange="setVol(this.value)">
-    </div>
-    <div class="btns" style="margin-bottom:10px">
-      <button onclick="post('/audio-beep?freq=1000&ms=1000','1000 Hz / 1 sn ton')">Ton Testi (1 kHz · 1 sn)</button>
-      <button class="red" onclick="post('/audio-stop','Ses durduruldu')">Durdur</button>
-    </div>
-    <div class="btns" id="clips"></div>
-  </div>
-</div>
-<div id="log">Hazır — /status her 2 saniyede güncellenir.</div>
-</div>
-<script>
-const CLIPS=[['ready','Hazır'],['card','Kart'],['pet','PET'],['glass','Cam'],['metal','Metal'],['reject','Red'],['full','Dolu'],['wifi','Wi-Fi'],['card_invalid','Geç.Kart'],['camera_error','Kamera']];
-const cWrap=document.getElementById('clips');
-CLIPS.forEach(([k,l])=>{const b=document.createElement('button');b.textContent=l;b.onclick=()=>get('/audio-test?clip='+k,'Ses: '+l);cWrap.appendChild(b);});
-const log=m=>document.getElementById('log').textContent='['+new Date().toLocaleTimeString('tr-TR')+'] '+m;
-async function get(u,msg){try{const r=await fetch(u);const j=await r.json();log((msg||u)+' -> '+(r.ok?'OK':(j.error||r.status)));}catch(e){log('Hata: '+e.message);}}
-async function post(u,msg){try{const r=await fetch(u,{method:'POST'});const j=await r.json();log((msg||u)+' -> '+(r.ok?'OK':(j.error||r.status)));}catch(e){log('Hata: '+e.message);}}
-const servo=m=>post('/servo-test?material='+m,'Servo '+m.toUpperCase());
-const setIr=l=>post('/ir-config?activeLevel='+l,'IR '+l);
-const setVol=v=>post('/audio-config?volume='+v,'Ses %'+v);
-async function refresh(){
-  try{
-    const [s,d]=await Promise.all([fetch('/status').then(r=>r.json()),fetch('/diagnostics').then(r=>r.json())]);
-    sub.textContent='IP '+s.ip+' · FW '+s.firmwareVersion+' · MAC '+(s.mac||'-');
-    stateBadge.textContent=s.state.toUpperCase();
-    stateBadge.className='badge '+(s.state==='box_full'?'err':(s.state==='ready'?'':'warn'));
-    chip.textContent=(s.chip||'-')+' @ '+s.cpuMhz+'MHz';
-    core.textContent=(s.coreVersion||'-')+' / '+(s.resetReason||'-');
-    uptime.textContent=s.uptimeText||(Math.round(s.uptimeMs/1000)+'s');
-    heap.textContent=Math.round(s.freeHeap/1024)+'K / '+Math.round(s.minFreeHeap/1024)+'K';
-    flash.textContent=Math.round(s.sketchSize/1024)+'K / '+Math.round(s.sketchFreeSpace/1024)+'K';
-    rssi.textContent=s.wifiConnected?(s.rssi+' dBm'):'Bağlı Değil';
-    lastEv.textContent=s.lastEvent||'-';
-    rfid.textContent=d.rfid.ok?('OK ('+d.rfid.versionReg+')'):('HATA ('+d.rfid.versionReg+')');
-    lcd.textContent=d.lcd.ok?'OK':'Yanıt Yok';
-    ir.textContent='raw='+s.irRaw+' aktif='+s.irActiveLevel+(s.irBlocked?' ENGEL':' TEMİZ');
-    aud.textContent=s.audioReady?(d.audio.i2sApi+' · '+d.audio.sampleRate+'Hz'+(s.audioPlaying?(' · ÇALIYOR: '+(s.audioActiveClip||'?')):'')):'HAZIR DEĞİL';
-    audCnt.textContent=s.audioClipsPlayed+' / '+s.audioQueueDepth+' | hata='+d.audio.writeErrors+' DMA='+d.audio.dmaBufCount+'x'+d.audio.dmaBufLen;
-    opsCnt.textContent=s.rfidScansTotal+' / '+s.servosAuthorizedTotal+' / '+s.rejectionsTotal;
-    sp.textContent=s.petAttached?'PWM OK':'YOK';
-    sg.textContent=s.glassAttached?'PWM OK':'YOK';
-    sm.textContent=s.metalAttached?'PWM OK':'YOK';
-    pwm.textContent=s.lastPwmCommand||'-';
-    if(document.activeElement!==vol){vol.value=s.audioVolume;volTxt.textContent='%'+s.audioVolume;}
-  }catch(e){stateBadge.textContent='BAĞLANTI YOK';stateBadge.className='badge err';}
-}
-refresh();setInterval(refresh,2000);
-</script>
-</body>
-</html>)HTML";
-
-// ============================================================
-// 8) HTTP ENDPOINTLERI
-// ============================================================
-void handleRootDashboard() {
-  sendCorsHeaders();
-  server.send_P(200, "text/html; charset=utf-8", DASHBOARD_HTML);
-}
-
 void handleStatus() {
   sendCorsHeaders();
   sampleIrSensor(false);
 
   const bool wifiConn = (WiFi.status() == WL_CONNECTED);
-  const unsigned long now = millis();
   const unsigned long waitingElapsed =
-    (currentState == "waiting" && scanCreatedMs > 0) ? (now - scanCreatedMs) : 0;
+    (currentState == "waiting" && scanCreatedMs > 0) ? (millis() - scanCreatedMs) : 0;
 
   String json = "{";
   json += "\"device\":\"yesil-puan-wemos-r32\",";
-  json += "\"firmwareVersion\":\"" + String(FIRMWARE_VERSION) + "\",";
-  json += "\"chip\":\"" + String(ESP.getChipModel()) + "\",";
-  json += "\"cpuMhz\":" + String(ESP.getCpuFreqMHz()) + ",";
-  json += "\"flashMb\":" + String(ESP.getFlashChipSize() / (1024UL * 1024UL)) + ",";
-  json += "\"freeHeap\":" + String(ESP.getFreeHeap()) + ",";
-  json += "\"minFreeHeap\":" + String(ESP.getMinFreeHeap()) + ",";
-  json += "\"sketchSize\":" + String(ESP.getSketchSize()) + ",";
-  json += "\"sketchFreeSpace\":" + String(ESP.getFreeSketchSpace()) + ",";
-  json += "\"coreVersion\":\"" + String(ARDUINO_CORE_STR) + "\",";
-  json += "\"resetReason\":\"" + String(resetReasonText(esp_reset_reason())) + "\",";
-  json += "\"mac\":\"" + WiFi.macAddress() + "\",";
+  json += "\"firmwareVersion\":\"v3.0.0-pcm-stream\",";
   json += "\"audioReady\":" + String(audioReady ? "true" : "false") + ",";
-  json += "\"audioVolume\":" + String((unsigned)audioVolumePercent) + ",";
   json += "\"audioPlaying\":" + String(audioPlaying ? "true" : "false") + ",";
-  json += "\"audioQueueDepth\":" + String((unsigned)getAudioQueueDepth()) + ",";
-  json += "\"audioClipsPlayed\":" + String(audioClipsPlayed) + ",";
-  json += "\"audioWriteErrors\":" + String(audioWriteErrors) + ",";
-  json += "\"audioPartialWrites\":" + String(audioPartialWrites) + ",";
-  json += "\"audioActiveClip\":\"" + String(clipNameByIndex(activeAudioClipIndex)) + "\",";
-  json += "\"lastAudioClip\":\"" + String(clipNameByIndex(lastAudioClipIndex)) + "\",";
+  json += "\"audioVolume\":" + String(audioVolumePercent) + ",";
+  json += "\"audioRequestClip\":\"" + jsonEscape(audioRequestClip) + "\",";
+  json += "\"audioRequestSeq\":" + String(audioRequestSeq) + ",";
   json += "\"wifiConnected\":" + String(wifiConn ? "true" : "false") + ",";
-  json += "\"wifiReconnects\":" + String(wifiReconnects) + ",";
   json += "\"state\":\"" + currentState + "\",";
   json += "\"scanId\":\"" + jsonEscape(activeScanId) + "\",";
   json += "\"uid\":\"" + jsonEscape(activeUid) + "\",";
@@ -1403,17 +1071,11 @@ void handleStatus() {
   json += "\"petAttached\":" + String(isServoAttachedForMaterial("pet") ? "true" : "false") + ",";
   json += "\"glassAttached\":" + String(isServoAttachedForMaterial("glass") ? "true" : "false") + ",";
   json += "\"metalAttached\":" + String(isServoAttachedForMaterial("metal") ? "true" : "false") + ",";
-  json += "\"rfidScansTotal\":" + String(rfidScansTotal) + ",";
-  json += "\"servosAuthorizedTotal\":" + String(servosAuthorizedTotal) + ",";
-  json += "\"servoTestsTotal\":" + String(servoTestsTotal) + ",";
-  json += "\"rejectionsTotal\":" + String(rejectionsTotal) + ",";
   json += "\"lastPwmCommand\":\"" + jsonEscape(lastPwmCommand) + "\",";
   json += "\"lastError\":\"" + jsonEscape(lastErrorMsg) + "\",";
-  json += "\"lastEvent\":\"" + jsonEscape(lastEventMsg) + "\",";
   json += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
   json += "\"rssi\":" + String(wifiConn ? WiFi.RSSI() : 0) + ",";
-  json += "\"uptimeMs\":" + String(now) + ",";
-  json += "\"uptimeText\":\"" + formatUptime(now) + "\"";
+  json += "\"uptimeMs\":" + String(millis());
   json += "}";
   server.send(200, "application/json", json);
 }
@@ -1432,34 +1094,16 @@ void handleDiagnostics() {
     : (irUnstable ? "Sensor degeri dalgalaniyor; kablo veya esik kontrol edin" : "Engel yok, sensor kararli");
 
   String json = "{";
-  json += "\"firmware\":{\"version\":\"" + String(FIRMWARE_VERSION)
-       + "\",\"coreVersion\":\"" + String(ARDUINO_CORE_STR)
-       + "\",\"sdkVersion\":\"" + String(ESP.getSdkVersion())
-       + "\",\"chip\":\"" + String(ESP.getChipModel())
-       + "\",\"chipRevision\":" + String(ESP.getChipRevision())
-       + ",\"cores\":" + String(ESP.getChipCores())
-       + ",\"cpuMhz\":" + String(ESP.getCpuFreqMHz())
-       + ",\"flashMb\":" + String(ESP.getFlashChipSize() / (1024UL * 1024UL))
-       + ",\"sketchSize\":" + String(ESP.getSketchSize())
-       + ",\"sketchFreeSpace\":" + String(ESP.getFreeSketchSpace())
-       + ",\"freeHeap\":" + String(ESP.getFreeHeap())
-       + ",\"minFreeHeap\":" + String(ESP.getMinFreeHeap())
-       + ",\"resetReason\":\"" + String(resetReasonText(esp_reset_reason()))
-       + "\",\"uptimeMs\":" + String(millis()) + "},";
-
   json += "\"wifi\":{\"ok\":" + String(wifiOk ? "true" : "false")
        + ",\"connected\":" + String(wifiOk ? "true" : "false")
        + ",\"ip\":\"" + WiFi.localIP().toString()
-       + "\",\"mac\":\"" + WiFi.macAddress()
        + "\",\"rssi\":" + String(wifiOk ? WiFi.RSSI() : 0)
-       + ",\"reconnects\":" + String(wifiReconnects)
        + ",\"detail\":\"" + String(wifiOk ? "Wi-Fi bagli" : "Wi-Fi baglantisi yok") + "\"},";
 
   json += "\"rfid\":{\"ok\":" + String(rfidReady ? "true" : "false")
        + ",\"version\":\"0x" + String(rfidVersion, HEX)
        + "\",\"versionReg\":\"0x" + String(rfidVersion, HEX)
-       + "\",\"scansTotal\":" + String(rfidScansTotal)
-       + ",\"detail\":\"" + String(rfidReady ? "MFRC522 SPI hazir" : "MFRC522 SPI yanit vermiyor (VersionReg=0x00/FF)") + "\"},";
+       + "\",\"detail\":\"" + String(rfidReady ? "MFRC522 SPI hazir" : "MFRC522 SPI yanit vermiyor (VersionReg=0x00/FF)") + "\"},";
 
   json += "\"lcd\":{\"ok\":" + String(lcdReady ? "true" : "false")
        + ",\"i2cAck\":" + String(lcdReady ? "true" : "false")
@@ -1467,8 +1111,7 @@ void handleDiagnostics() {
 
   json += "\"ir\":{\"gpio\":14,\"raw\":" + String(lastIrRaw)
        + ",\"blocked\":" + String(irBlocked ? "true" : "false")
-       + ",\"activeLevel\":\"" + String(irObstacleLevel == LOW ? "LOW" : "HIGH")
-       + "\",\"note\":\"Tek ortak sensor; 3 hazne bagimsiz olculmez\"},";
+       + ",\"note\":\"Tek ortak sensor; 3 hazne bagimsiz olculmez\"},";
 
   json += "\"irSensor\":{\"ok\":true,\"pin\":14,\"raw\":" + String(lastIrRaw)
        + ",\"rawLevel\":\"" + String(lastIrRaw == LOW ? "LOW" : "HIGH")
@@ -1483,11 +1126,6 @@ void handleDiagnostics() {
   json += "\"servo\":{\"ok\":" + String(allServosOk ? "true" : "false")
        + ",\"verified\":false,\"hz\":50,\"minUs\":" + String(servoMinUs)
        + ",\"maxUs\":" + String(servoMaxUs)
-       + ",\"closedAngle\":" + String(closedAngle)
-       + ",\"openAngle\":" + String(openAngle)
-       + ",\"openDurationMs\":" + String(servoOpenDurationMs)
-       + ",\"authorizedTotal\":" + String(servosAuthorizedTotal)
-       + ",\"testsTotal\":" + String(servoTestsTotal)
        + ",\"detail\":\"" + String(allServosOk ? "3 servo PWM kanali hazir; fiziksel hareket gozle kontrol edilmeli" : "Bir veya daha fazla servo PWM baglantisi yok") + "\"},";
 
   json += "\"servos\":{";
@@ -1497,50 +1135,210 @@ void handleDiagnostics() {
   json += "},";
 
   json += "\"audio\":{\"ok\":" + String(audioReady ? "true" : "false")
-       + ",\"i2sReady\":" + String(audioReady ? "true" : "false")
-       + ",\"module\":\"MAX98357A\",\"sampleRate\":" + String((unsigned long)AUDIO_SAMPLE_RATE)
-       + ",\"bitsPerSample\":16,\"slotMode\":\"STEREO_DUPLICATED_MONO\""
-       + ",\"bclkGpio\":25,\"lrcGpio\":26,\"dinGpio\":16"
-       + ",\"volume\":" + String((unsigned)audioVolumePercent)
+       + ",\"module\":\"MAX98357A\""
+       + ",\"mode\":\"pcm_stream\""
+       + ",\"sampleRate\":" + String(AUDIO_SAMPLE_RATE)
+       + ",\"format\":\"s16le_mono\""
+       + ",\"volume\":" + String(audioVolumePercent)
        + ",\"playing\":" + String(audioPlaying ? "true" : "false")
-       + ",\"activeClip\":\"" + String(clipNameByIndex(activeAudioClipIndex))
-       + "\",\"queueDepth\":" + String((unsigned)getAudioQueueDepth())
-       + ",\"queueCapacity\":" + String((unsigned)AUDIO_QUEUE_LENGTH)
+       + ",\"bclkGpio\":25,\"lrcGpio\":26,\"dinGpio\":16"
+       + ",\"i2sApi\":\"" + String(i2sBackendName()) + "\""
+       + ",\"ringSamples\":" + String(PCM_RING_SAMPLES)
+       + ",\"dmaBufCount\":" + String(AUDIO_DMA_BUF_COUNT)
+       + ",\"dmaBufLen\":" + String(AUDIO_DMA_BUF_LEN)
+       + ",\"streamBytesTotal\":" + String(audioStreamBytesTotal)
+       + ",\"streamDrops\":" + String(audioStreamDrops)
        + ",\"clipsPlayed\":" + String(audioClipsPlayed)
+       + ",\"lastStreamedClip\":\"" + jsonEscape(lastStreamedClip) + "\""
        + ",\"writeErrors\":" + String(audioWriteErrors)
-       + ",\"partialWrites\":" + String(audioPartialWrites)
-       + ",\"lastClipPeak\":" + String((unsigned)lastClipPeak)
-       + ",\"lastClipClamped\":" + String((unsigned)lastClipClamped)
-       + ",\"dmaBufCount\":" + String((unsigned long)AUDIO_DMA_BUF_COUNT)
-       + ",\"dmaBufLen\":" + String((unsigned long)AUDIO_DMA_BUF_LEN)
-       + ",\"dmaTotalMs\":" + String((unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE))
-       + ",\"fadeMs\":" + String((unsigned long)((AUDIO_FADE_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE))
-       + ",\"interClipSilenceMs\":" + String((unsigned long)((AUDIO_SILENCE_BLOCKS * AUDIO_BLOCK_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE))
-       + ",\"taskCore\":" + String((int)AUDIO_TASK_CORE)
-       + ",\"taskPriority\":" + String((unsigned)AUDIO_TASK_PRIORITY)
-       + ",\"lastClip\":\"" + String(clipNameByIndex(lastAudioClipIndex))
-       + "\",\"clipCount\":" + String((unsigned)PROMPT_COUNT)
-       + ",\"promptFlashBytes\":" + String(getTotalPromptBytes())
-       + ",\"i2sApi\":\"" + String(I2S_API_NAME) + "\"},";
-
-  json += "\"counters\":{\"rfidScans\":" + String(rfidScansTotal)
-       + ",\"authorized\":" + String(servosAuthorizedTotal)
-       + ",\"servoTests\":" + String(servoTestsTotal)
-       + ",\"rejections\":" + String(rejectionsTotal)
-       + ",\"wifiReconnects\":" + String(wifiReconnects) + "},";
+       + ",\"partialWrites\":" + String(audioPartialWrites) + "},";
 
   json += "\"leds\":{\"ok\":false,\"verified\":false,\"greenGpio\":26,\"redGpio\":16,\"detail\":\"GPIO26 ve GPIO16 MAX98357A ses cikisina ayrildi; LED'ler kullanilmiyor.\"},";
   json += "\"buzzer\":{\"ok\":false,\"verified\":false,\"gpio\":25,\"detail\":\"GPIO25 MAX98357A BCLK cikisina ayrildi; buzzer kullanilmiyor.\"},";
   json += "\"ledBuzzer\":{\"greenGpio\":26,\"redGpio\":16,\"buzzerGpio\":25},";
   json += "\"lastPwmCommand\":\"" + jsonEscape(lastPwmCommand) + "\",";
-  json += "\"lastEvent\":\"" + jsonEscape(lastEventMsg) + "\",";
   json += "\"lastError\":\"" + jsonEscape(lastErrorMsg) + "\"";
   json += "}";
 
   server.send(200, "application/json", json);
 }
 
-// Yerel agdan hoparlor testi: /audio-test?clip=ready|card|pet|glass|metal|reject|full|wifi|card_invalid|camera_error
+// Canli PCM yukleme akisi: POST /audio-upload?clip=<id>&rate=16000&vol=42 (multipart form-data)
+static uint32_t currentUploadGen = 0;
+
+void handleAudioUploadChunk() {
+  HTTPUpload& upload = server.upload();
+
+  if (upload.status == UPLOAD_FILE_START) {
+    audioUploadAccepted = false;
+    audioUploadBytes = 0;
+    audioUploadError = "";
+    audioUploadClip = server.arg("clip");
+    audioUploadClip.toLowerCase();
+    audioUploadClip.trim();
+    if (audioUploadClip.length() == 0) audioUploadClip = "stream";
+
+    if (!audioReady) {
+      audioUploadError = "AUDIO_NOT_READY";
+      return;
+    }
+
+    if (server.hasArg("rate")) {
+      const uint32_t reqRate = (uint32_t)server.arg("rate").toInt();
+      if (reqRate != AUDIO_SAMPLE_RATE) {
+        audioUploadError = "UNSUPPORTED_SAMPLE_RATE_EXPECTED_16000";
+        return;
+      }
+    }
+
+    if (server.hasArg("vol")) {
+      const int v = server.arg("vol").toInt();
+      if (v >= 0 && v <= 100) audioVolumePercent = (uint8_t)v;
+    }
+
+    resetPcmRing(true);
+    portENTER_CRITICAL(&pcmMux);
+    currentUploadGen = pcmStreamGen;
+    portEXIT_CRITICAL(&pcmMux);
+    audioUploadAccepted = true;
+    lastStreamedClip = audioUploadClip;
+    Serial.print("[AUDIO] PCM akisi basladi: ");
+    Serial.println(audioUploadClip);
+    return;
+  }
+
+  if (upload.status == UPLOAD_FILE_WRITE) {
+    if (!audioUploadAccepted || upload.currentSize == 0) return;
+
+    static int16_t sampleChunk[256];
+    size_t sampleCount = 0;
+    size_t idx = 0;
+
+    // Onceki paketten kalan tek bayt varsa eslestir (16-bit hizalama koruma)
+    if (pcmHasCarryByte) {
+      const uint16_t lo = pcmCarryByte;
+      const uint16_t hi = upload.buf[0];
+      sampleChunk[sampleCount++] = (int16_t)(lo | (hi << 8));
+      pcmHasCarryByte = false;
+      idx = 1;
+    }
+
+    while (idx + 1 < upload.currentSize) {
+      const uint16_t lo = upload.buf[idx];
+      const uint16_t hi = upload.buf[idx + 1];
+      sampleChunk[sampleCount++] = (int16_t)(lo | (hi << 8));
+      idx += 2;
+
+      if (sampleCount >= 256) {
+        if (!pushPcmSamplesWithWait(sampleChunk, sampleCount, currentUploadGen)) {
+          audioUploadError = "RING_BUFFER_TIMEOUT";
+          audioUploadAccepted = false;
+          return;
+        }
+        sampleCount = 0;
+      }
+    }
+
+    if (sampleCount > 0) {
+      if (!pushPcmSamplesWithWait(sampleChunk, sampleCount, currentUploadGen)) {
+        audioUploadError = "RING_BUFFER_TIMEOUT";
+        audioUploadAccepted = false;
+        return;
+      }
+    }
+
+    if (idx < upload.currentSize) {
+      pcmCarryByte = upload.buf[idx];
+      pcmHasCarryByte = true;
+    }
+
+    audioUploadBytes += upload.currentSize;
+    audioStreamBytesTotal += (uint32_t)upload.currentSize;
+    return;
+  }
+
+  if (upload.status == UPLOAD_FILE_END) {
+    if (audioUploadAccepted) {
+      portENTER_CRITICAL(&pcmMux);
+      if (pcmStreamGen == currentUploadGen) {
+        pcmStreamEof = true;
+      }
+      portEXIT_CRITICAL(&pcmMux);
+      Serial.print("[AUDIO] PCM akisi tamamlandi: ");
+      Serial.print(audioUploadClip);
+      Serial.print(" (");
+      Serial.print((unsigned long)audioUploadBytes);
+      Serial.println(" bayt)");
+    }
+    return;
+  }
+
+  if (upload.status == UPLOAD_FILE_ABORTED) {
+    if (audioUploadAccepted) {
+      stopAudioStream();
+      audioUploadAccepted = false;
+      audioUploadError = "UPLOAD_ABORTED";
+    }
+  }
+}
+
+void handleAudioUploadDone() {
+  sendCorsHeaders();
+  if (!audioReady) {
+    server.send(503, "application/json", "{\"ok\":false,\"error\":\"AUDIO_NOT_READY\"}");
+    return;
+  }
+  if (audioUploadError.length() > 0) {
+    const int statusCode = (audioUploadError == "UNSUPPORTED_SAMPLE_RATE_EXPECTED_16000") ? 400 : 500;
+    server.send(statusCode, "application/json", "{\"ok\":false,\"error\":\"" + jsonEscape(audioUploadError) + "\"}");
+    return;
+  }
+  if (audioUploadBytes < 2) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"EMPTY_PCM_UPLOAD\"}");
+    return;
+  }
+
+  String resp = "{\"ok\":true,\"clip\":\"" + jsonEscape(audioUploadClip)
+              + "\",\"bytes\":" + String((unsigned long)audioUploadBytes)
+              + ",\"volume\":" + String(audioVolumePercent)
+              + ",\"sampleRate\":" + String(AUDIO_SAMPLE_RATE) + "}";
+  server.send(200, "application/json", resp);
+}
+
+void handleAudioConfig() {
+  sendCorsHeaders();
+  if (server.hasArg("volume")) {
+    const int v = server.arg("volume").toInt();
+    if (v < 0 || v > 100) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"volume 0-100 araliginda olmalidir\"}");
+      return;
+    }
+    audioVolumePercent = (uint8_t)v;
+  }
+  String resp = "{\"ok\":true,\"volume\":" + String(audioVolumePercent)
+              + ",\"audioReady\":" + String(audioReady ? "true" : "false") + "}";
+  server.send(200, "application/json", resp);
+}
+
+void handleAudioStop() {
+  sendCorsHeaders();
+  stopAudioStream();
+  server.send(200, "application/json", "{\"ok\":true,\"stopped\":true}");
+}
+
+void handleAudioBeep() {
+  sendCorsHeaders();
+  if (!audioReady) {
+    server.send(503, "application/json", "{\"ok\":false,\"error\":\"AUDIO_NOT_READY\"}");
+    return;
+  }
+  const uint16_t freq = server.hasArg("freq") ? (uint16_t)constrain(server.arg("freq").toInt(), 200, 4000) : 1000;
+  const uint16_t ms = server.hasArg("ms") ? (uint16_t)constrain(server.arg("ms").toInt(), 80, 2500) : 700;
+  queueBeep(freq, ms);
+  server.send(200, "application/json", "{\"ok\":true,\"queued\":true,\"freq\":" + String(freq) + ",\"ms\":" + String(ms) + "}");
+}
+
+// Eski GET /audio-test?clip=... ile tam uyumlu: beep yerel calar, digerleri uygulamadan PCM ister.
 void handleAudioTest() {
   sendCorsHeaders();
   if (!audioReady) {
@@ -1553,75 +1351,39 @@ void handleAudioTest() {
   clip.trim();
   if (clip.length() == 0) clip = "ready";
 
-  const int idx = findClipIndexByName(clip);
-  if (idx < 0) {
+  if (clip == "beep") {
+    queueBeep(1000, 700);
+    server.send(200, "application/json", "{\"ok\":true,\"queued\":true,\"clip\":\"beep\",\"mode\":\"local_beep\"}");
+    return;
+  }
+
+  // Firmware bu anonsu son 8 sn icinde kendisi istediyse tekrar etme.
+  if (lastEventPrompt >= 0 && clip == PROMPT_NAMES[lastEventPrompt] && millis() - lastEventPromptMs < 8000) {
+    server.send(200, "application/json", "{\"ok\":true,\"queued\":false,\"reason\":\"already_requested\"}");
+    return;
+  }
+  const int previousPrompt = lastEventPrompt;
+  const unsigned long previousPromptMs = lastEventPromptMs;
+
+  int matched = -1;
+  for (int i = 0; i < PROMPT_COUNT; ++i) {
+    if (clip == PROMPT_NAMES[i]) {
+      matched = i;
+      break;
+    }
+  }
+  if (matched < 0) {
     server.send(400, "application/json", "{\"ok\":false,\"error\":\"UNKNOWN_CLIP\"}");
     return;
   }
 
-  queueAudio((AudioPromptId)idx);
-  recordEvent("Ses testi: " + clip);
+  queueAudio((AudioPromptId)matched);
+  lastEventPrompt = previousPrompt;  // elle yapilan testler engellenmesin
+  lastEventPromptMs = previousPromptMs;
+
   server.send(200, "application/json",
-              "{\"ok\":true,\"queued\":true,\"clip\":\"" + jsonEscape(clip)
-              + "\",\"volume\":" + String((unsigned)audioVolumePercent)
-              + ",\"queueDepth\":" + String((unsigned)getAudioQueueDepth()) + "}");
-}
-
-// Calisma aninda ses seviyesi ayari: POST /audio-config?volume=0..100
-void handleAudioConfig() {
-  sendCorsHeaders();
-  if (!server.hasArg("volume")) {
-    server.send(200, "application/json",
-                "{\"ok\":true,\"volume\":" + String((unsigned)audioVolumePercent)
-                + ",\"audioReady\":" + String(audioReady ? "true" : "false") + "}");
-    return;
-  }
-
-  const int vol = server.arg("volume").toInt();
-  if (vol < 0 || vol > 100) {
-    server.send(400, "application/json", "{\"ok\":false,\"error\":\"volume 0 ile 100 arasinda olmalidir\"}");
-    return;
-  }
-  audioVolumePercent = (uint8_t)vol;
-  recordEvent("Ses seviyesi: %" + String(vol));
-  Serial.printf("[AUDIO] Ses seviyesi guncellendi: %%%d\n", vol);
-  server.send(200, "application/json",
-              "{\"ok\":true,\"volume\":" + String(vol) + "}");
-}
-
-// Aktif sesi durdur ve kuyrugu temizle: POST /audio-stop
-void handleAudioStop() {
-  sendCorsHeaders();
-  stopAudioNow();
-  recordEvent("Ses durduruldu");
-  Serial.println("[AUDIO] Oynatma durduruldu ve kuyruk temizlendi.");
-  server.send(200, "application/json", "{\"ok\":true,\"stopped\":true}");
-}
-
-// Sentetik sinus test tonu: GET/POST /audio-beep?freq=1000&ms=1000&vol=30
-void handleAudioBeep() {
-  sendCorsHeaders();
-  if (!audioReady) {
-    server.send(503, "application/json", "{\"ok\":false,\"error\":\"AUDIO_NOT_READY\"}");
-    return;
-  }
-  const int freq = server.hasArg("freq") ? constrain(server.arg("freq").toInt(), 120, 4000) : 1000;
-  const int ms   = server.hasArg("ms")   ? constrain(server.arg("ms").toInt(), 40, 3000)   : 1000;
-  uint8_t volOverride = 0xFF;
-  if (server.hasArg("vol")) {
-    volOverride = (uint8_t)constrain(server.arg("vol").toInt(), 0, 100);
-  }
-  const int effectiveVol = (volOverride <= 100)
-    ? (int)volOverride
-    : min((int)audioVolumePercent, (int)AUDIO_BEEP_MAX_VOL);
-  queueTone((uint16_t)freq, (uint16_t)ms, volOverride);
-  recordEvent("I2S ton testi: " + String(freq) + " Hz / " + String(ms) + " ms");
-  server.send(200, "application/json",
-              "{\"ok\":true,\"queued\":true,\"freq\":" + String(freq)
-              + ",\"ms\":" + String(ms)
-              + ",\"volume\":" + String(effectiveVol)
-              + ",\"queueDepth\":" + String((unsigned)getAudioQueueDepth())
-              + ",\"writeErrors\":" + String(audioWriteErrors) + "}");
+    "{\"ok\":true,\"queued\":true,\"mode\":\"stream_from_app\",\"clip\":\"" + jsonEscape(clip)
+    + "\",\"audioRequestSeq\":" + String(audioRequestSeq) + "}");
 }
 
 void handleIrConfig() {
@@ -1639,7 +1401,6 @@ void handleIrConfig() {
   if (currentState == "ready" || currentState == "box_full") {
     applyReadyOrFullState();
   }
-  recordEvent("IR aktif seviye: " + level);
 
   String resp = "{\"ok\":true,\"activeLevel\":\"" + level
               + "\",\"irRaw\":" + String(lastIrRaw)
@@ -1674,7 +1435,9 @@ void handleAuthorize() {
     queueAudio(PROMPT_FULL);
     rejectLcdActive = true;
     rejectLcdUntilMs = millis() + REJECT_LCD_HOLD_MS;
-    recordEvent("IR engel: servo acilmadi");
+    currentState = "box_full";
+    activeScanId = "";
+    activeUid = "";
     Serial.println("[ISLEM] IR engel algiladi. Servo acilmadi.");
     server.send(423, "application/json", "{\"ok\":false,\"reason\":\"object_detected\",\"error\":\"IR sensoru engel algiladi\"}");
     return;
@@ -1687,8 +1450,9 @@ void handleAuthorize() {
     queueAudio(PROMPT_REJECT);
     rejectLcdActive = true;
     rejectLcdUntilMs = millis() + REJECT_LCD_HOLD_MS;
-    recordEvent("Servo PWM hatasi: " + material);
-    Serial.printf("[SERVO] HATA: %s servosu PWM bagli degil.\n", labelForMaterial(material).c_str());
+    Serial.print("[SERVO] HATA: ");
+    Serial.print(labelForMaterial(material));
+    Serial.println(" servosu PWM bagli degil. Islem reddedildi.");
     server.send(503, "application/json", "{\"ok\":false,\"reason\":\"servo_not_attached\",\"servoGpio\":" + String(gpio) + ",\"error\":\"Secilen servo PWM baglantisi hazir degil\"}");
     return;
   }
@@ -1724,17 +1488,19 @@ void handleAuthorize() {
   const int selectedGpio = gpioForMaterial(material);
   const String materialLabel = labelForMaterial(material);
 
-  Serial.printf("[SERVO] %s servo GPIO%d aciliyor. Aci: %d deg (%lu ms)\n",
-                materialLabel.c_str(), selectedGpio, openAngle, servoOpenDurationMs);
+  Serial.print("[SERVO] ");
+  Serial.print(materialLabel);
+  Serial.print(" servo GPIO");
+  Serial.print(selectedGpio);
+  Serial.print(" aciliyor. Aci: ");
+  Serial.println(openAngle);
 
   closeAllServos();
   writeTargetServoAngle(material, openAngle);
 
-  servosAuthorizedTotal++;
   lastPwmCommand = "AUTHORIZE " + material + " GPIO" + String(selectedGpio) + " -> " + String(openAngle) + " deg @50Hz";
   lastErrorMsg = "";
   rejectLcdActive = false;
-  recordEvent("Servo acildi: " + materialLabel);
 
   activeServoMaterial = material;
   activeServoGpio = selectedGpio;
@@ -1767,11 +1533,16 @@ void handleReject() {
   String reason = server.arg("reason");
   if (reason.length() == 0) reason = "Uygun degil";
 
+  // Eski / gecersiz tarama icin gelen red istegi sistemi bozmasin.
+  if (currentState != "waiting" || (scan.length() > 0 && scan != activeScanId)) {
+    server.send(200, "application/json", "{\"ok\":true,\"rejected\":false,\"ignored\":true}");
+    return;
+  }
+
   closeAllServos();
   activeServoMaterial = "";
   activeServoGpio = 0;
   servoMoveIsTest = false;
-  rejectionsTotal++;
 
   if (reason == "unregistered_card") {
     showLcd("KART TANINMADI", "ONAYLI KART KULLAN");
@@ -1785,7 +1556,6 @@ void handleReject() {
   }
 
   lastErrorMsg = "Reddedildi: " + reason;
-  recordEvent("Red: " + reason);
   Serial.print("[ISLEM] Reddedildi: ");
   Serial.println(reason);
 
@@ -1800,66 +1570,6 @@ void handleReject() {
   rejectLcdUntilMs = millis() + REJECT_LCD_HOLD_MS;
 
   server.send(200, "application/json", "{\"ok\":true,\"rejected\":true}");
-}
-
-bool startServoTestInternal(const String& material, int testClosed, int testAngle, unsigned long testDuration, String& errOut, int& httpCodeOut) {
-  if (material != "pet" && material != "glass" && material != "metal") {
-    errOut = "Yalnizca pet, glass veya metal test edilebilir";
-    httpCodeOut = 400;
-    return false;
-  }
-
-  if (currentState != "ready") {
-    errOut = (currentState == "box_full")
-      ? "IR sensoru engel algiliyor (kutu dolu); servo testi kilitli."
-      : "Baska bir tarama veya servo testi devam ediyor (" + currentState + ").";
-    httpCodeOut = (currentState == "box_full") ? 423 : 409;
-    return false;
-  }
-
-  sampleIrSensor(false);
-  if (irBlocked) {
-    lastErrorMsg = "IR engel nedeniyle servo testi engellendi";
-    showLcd("KUTU DOLU", "LUTFEN BOSALTIN");
-    queueAudio(PROMPT_FULL);
-    currentState = "box_full";
-    errOut = "IR sensoru engel algiladi; servo testi baslatilmadi";
-    httpCodeOut = 423;
-    return false;
-  }
-
-  const int expectedGpio = gpioForMaterial(material);
-  if (!isServoAttachedForMaterial(material)) {
-    lastErrorMsg = "Servo test basarisiz: " + material + " GPIO" + String(expectedGpio) + " PWM bagli degil";
-    errOut = "Servo PWM kanali bagli degil";
-    httpCodeOut = 503;
-    return false;
-  }
-
-  if (testAngle == testClosed) {
-    testAngle = (testClosed <= 90) ? 90 : 0;
-  }
-
-  closedAngle = clampAngle(testClosed);
-  closeAllServos();
-  writeTargetServoAngle(material, testAngle);
-
-  servoTestsTotal++;
-  lastPwmCommand = "TEST " + material + " GPIO" + String(expectedGpio) + " -> " + String(testAngle) + " deg @50Hz";
-  lastErrorMsg = "";
-  rejectLcdActive = false;
-  recordEvent("Servo testi: " + labelForMaterial(material));
-
-  activeServoMaterial = material;
-  activeServoGpio = expectedGpio;
-  servoActionStartMs = millis();
-  servoActionDurationMs = testDuration;
-  servoMoveIsTest = true;
-  currentState = "testing";
-
-  showLcd("SERVO TESTI", labelForMaterial(material) + " GPIO" + String(expectedGpio));
-  httpCodeOut = 200;
-  return true;
 }
 
 void handleServoTest() {
@@ -1883,24 +1593,58 @@ void handleServoTest() {
     }
   }
 
+  if (currentState != "ready") {
+    const String errMsg = (currentState == "box_full")
+      ? "IR sensoru engel algiliyor (kutu dolu); servo testi kilitli."
+      : "Baska bir tarama veya servo testi devam ediyor (" + currentState + ").";
+    const int code = (currentState == "box_full") ? 423 : 409;
+    server.send(code, "application/json", "{\"ok\":false,\"reason\":\"busy_or_blocked\",\"state\":\"" + currentState + "\",\"error\":\"" + jsonEscape(errMsg) + "\"}");
+    return;
+  }
+
+  sampleIrSensor(false);
+  if (irBlocked) {
+    lastErrorMsg = "IR engel nedeniyle servo testi engellendi";
+    showLcd("KUTU DOLU", "LUTFEN BOSALTIN");
+    queueAudio(PROMPT_FULL);
+    currentState = "box_full";
+    server.send(423, "application/json", "{\"ok\":false,\"reason\":\"object_detected\",\"error\":\"IR sensoru engel algiladi; servo testi baslatilmadi\"}");
+    return;
+  }
+
+  if (!isServoAttachedForMaterial(material)) {
+    lastErrorMsg = "Servo test basarisiz: " + material + " GPIO" + String(expectedGpio) + " PWM bagli degil";
+    server.send(503, "application/json", "{\"ok\":false,\"reason\":\"servo_not_attached\",\"material\":\"" + material + "\",\"servoGpio\":" + String(expectedGpio) + ",\"error\":\"Servo PWM kanali bagli degil\"}");
+    return;
+  }
+
   const int testClosed = server.hasArg("closedAngle") ? clampAngle(server.arg("closedAngle").toInt()) : clampAngle(closedAngle);
   int testAngle = server.hasArg("openAngle") ? clampAngle(server.arg("openAngle").toInt()) : clampAngle(openAngle);
-  if (testAngle == testClosed) testAngle = (testClosed <= 90) ? 90 : 0;
+  if (testAngle == testClosed) {
+    testAngle = (testClosed <= 90) ? 90 : 0;
+  }
   unsigned long testDuration = 1200;
   if (server.hasArg("durationMs")) {
     const int dm = server.arg("durationMs").toInt();
     if (dm >= 500 && dm <= 4000) testDuration = (unsigned long)dm;
   }
 
-  String err;
-  int httpCode = 200;
-  if (!startServoTestInternal(material, testClosed, testAngle, testDuration, err, httpCode)) {
-    const char* reason = (httpCode == 423) ? "object_detected" : (httpCode == 503 ? "servo_not_attached" : "busy_or_blocked");
-    server.send(httpCode, "application/json",
-                "{\"ok\":false,\"reason\":\"" + String(reason) + "\",\"state\":\"" + currentState
-                + "\",\"error\":\"" + jsonEscape(err) + "\"}");
-    return;
-  }
+  closedAngle = testClosed;
+  closeAllServos();
+  writeTargetServoAngle(material, testAngle);
+
+  lastPwmCommand = "TEST " + material + " GPIO" + String(expectedGpio) + " -> " + String(testAngle) + " deg @50Hz";
+  lastErrorMsg = "";
+  rejectLcdActive = false;
+
+  activeServoMaterial = material;
+  activeServoGpio = expectedGpio;
+  servoActionStartMs = millis();
+  servoActionDurationMs = testDuration;
+  servoMoveIsTest = true;
+  currentState = "testing";
+
+  showLcd("SERVO TESTI", labelForMaterial(material) + " GPIO" + String(expectedGpio));
 
   String resp = "{";
   resp += "\"ok\":true,";
@@ -1918,206 +1662,22 @@ void handleServoTest() {
 }
 
 // ============================================================
-// 9) ETKILESIMLI SERI MONITOR KOMUT ISLEYICISI (BLOKLAMASIZ)
-// ============================================================
-void processSerialCommand(String line) {
-  line.trim();
-  if (line.length() == 0) return;
-
-  String lower = line;
-  lower.toLowerCase();
-
-  if (lower == "help" || lower == "?") {
-    Serial.println("---------- SERI KOMUTLAR ----------");
-    Serial.println("  status                 : Detayli sistem ve donanim ozeti");
-    Serial.println("  audio                  : MAX98357A ses durumu");
-    Serial.println("  clips                  : Gomulu 10 klip envanteri");
-    Serial.println("  play <clip>            : Klip cal (ready|card|pet|glass|metal|reject|full|wifi|card_invalid|camera_error)");
-    Serial.println("  vol <0-100>            : Ses seviyesini ayarla");
-    Serial.println("  stop                   : Aktif sesi durdur, kuyrugu temizle");
-    Serial.println("  beep [hz] [ms]         : Sentetik sinus ton testi (orn: beep 880 250)");
-    Serial.println("  servo <pet|glass|metal>: Bagimsiz PWM servo testi");
-    Serial.println("  ir [low|high]          : IR durumunu goster / aktif seviyeyi degistir");
-    Serial.println("  wifi                   : Wi-Fi baglanti bilgilerini yazdir");
-    Serial.println("  lcd <satir1>|<satir2>  : LCD ekrana test metni yaz");
-    Serial.println("  reboot                 : Wemos'u yeniden baslat");
-    Serial.println("-----------------------------------");
-    return;
-  }
-
-  if (lower == "status") {
-    printBootDiagnostics();
-    Serial.printf("[DURUM] state=%s | uptime=%s | lastEvent=%s\n",
-                  currentState.c_str(), formatUptime(millis()).c_str(), lastEventMsg.c_str());
-    return;
-  }
-
-  if (lower == "audio") {
-    Serial.printf("[AUDIO] i2sReady=%s | api=%s | rate=%lu Hz | vol=%%%u | playing=%s | active=%s | last=%s\n",
-                  audioReady ? "YES" : "NO",
-                  I2S_API_NAME,
-                  (unsigned long)AUDIO_SAMPLE_RATE,
-                  (unsigned)audioVolumePercent,
-                  audioPlaying ? "YES" : "NO",
-                  clipNameByIndex(activeAudioClipIndex),
-                  clipNameByIndex(lastAudioClipIndex));
-    Serial.printf("[AUDIO] dma=%lux%lu (%lu ms) | queue=%u/%u | played=%lu | writeErr=%lu | partial=%lu | peak=%u | clamp=%u | core=%d prio=%u\n",
-                  (unsigned long)AUDIO_DMA_BUF_COUNT,
-                  (unsigned long)AUDIO_DMA_BUF_LEN,
-                  (unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE),
-                  (unsigned)getAudioQueueDepth(),
-                  (unsigned)AUDIO_QUEUE_LENGTH,
-                  (unsigned long)audioClipsPlayed,
-                  (unsigned long)audioWriteErrors,
-                  (unsigned long)audioPartialWrites,
-                  (unsigned)lastClipPeak,
-                  (unsigned)lastClipClamped,
-                  (int)AUDIO_TASK_CORE,
-                  (unsigned)AUDIO_TASK_PRIORITY);
-    return;
-  }
-
-  if (lower == "clips") {
-    printAudioClipInventory();
-    return;
-  }
-
-  if (lower.startsWith("play ")) {
-    const int idx = findClipIndexByName(lower.substring(5));
-    if (idx < 0) {
-      Serial.println("[AUDIO] Bilinmeyen klip. 'clips' yazarak listeyi gorun.");
-      return;
-    }
-    queueAudio((AudioPromptId)idx);
-    Serial.printf("[AUDIO] Kuyruga alindi: %s\n", PROMPT_NAMES[idx]);
-    return;
-  }
-
-  if (lower.startsWith("vol ")) {
-    const int v = lower.substring(4).toInt();
-    if (v < 0 || v > 100) {
-      Serial.println("[AUDIO] Kullanim: vol <0-100>");
-      return;
-    }
-    audioVolumePercent = (uint8_t)v;
-    Serial.printf("[AUDIO] Yeni ses seviyesi: %%%d\n", v);
-    return;
-  }
-
-  if (lower == "stop") {
-    stopAudioNow();
-    Serial.println("[AUDIO] Durduruldu.");
-    return;
-  }
-
-  if (lower == "beep" || lower.startsWith("beep ")) {
-    int freq = 1000;
-    int ms = 1000;
-    if (lower.startsWith("beep ")) {
-      String args = lower.substring(5);
-      args.trim();
-      const int sp = args.indexOf(' ');
-      if (sp > 0) {
-        freq = constrain(args.substring(0, sp).toInt(), 120, 4000);
-        ms = constrain(args.substring(sp + 1).toInt(), 40, 3000);
-      } else {
-        freq = constrain(args.toInt(), 120, 4000);
-      }
-    }
-    const int effVol = min((int)audioVolumePercent, (int)AUDIO_BEEP_MAX_VOL);
-    queueTone((uint16_t)freq, (uint16_t)ms, 0xFF);
-    Serial.printf("[AUDIO] Ton testi kuyrukta: %d Hz / %d ms (dusuk seviye %%%d)\n", freq, ms, effVol);
-    return;
-  }
-
-  if (lower.startsWith("servo ")) {
-    String mat = lower.substring(6);
-    mat.trim();
-    String err;
-    int code = 200;
-    if (startServoTestInternal(mat, closedAngle, openAngle, 1200, err, code)) {
-      Serial.printf("[SERVO] %s test baslatildi.\n", labelForMaterial(mat).c_str());
-    } else {
-      Serial.printf("[SERVO] Test reddedildi (%d): %s\n", code, err.c_str());
-    }
-    return;
-  }
-
-  if (lower == "ir" || lower.startsWith("ir ")) {
-    if (lower.length() > 3) {
-      String lv = lower.substring(3);
-      lv.trim();
-      if (lv == "low") irObstacleLevel = LOW;
-      else if (lv == "high") irObstacleLevel = HIGH;
-      else { Serial.println("[IR] Kullanim: ir [low|high]"); return; }
-      sampleIrSensor(false);
-      if (currentState == "ready" || currentState == "box_full") applyReadyOrFullState();
-    } else {
-      sampleIrSensor(false);
-    }
-    Serial.printf("[IR] GPIO14 raw=%d | votes=%d/%d | aktif=%s | engel=%s | kararsiz=%s\n",
-                  lastIrRaw, lastIrVotes, IR_SAMPLE_COUNT,
-                  irObstacleLevel == LOW ? "LOW" : "HIGH",
-                  irBlocked ? "VAR" : "YOK",
-                  irUnstable ? "EVET" : "HAYIR");
-    return;
-  }
-
-  if (lower == "wifi") {
-    printWifiDetails();
-    return;
-  }
-
-  if (lower.startsWith("lcd ")) {
-    String msg = line.substring(4);
-    const int bar = msg.indexOf('|');
-    if (bar >= 0) showLcd(msg.substring(0, bar), msg.substring(bar + 1));
-    else showLcd(msg, "SERI TEST");
-    Serial.println("[LCD] Metin guncellendi.");
-    return;
-  }
-
-  if (lower == "reboot") {
-    Serial.println("[SISTEM] Yeniden baslatiliyor...");
-    delay(150);
-    ESP.restart();
-    return;
-  }
-
-  Serial.printf("[SERI] Bilinmeyen komut: '%s' ('help' yazin)\n", line.c_str());
-}
-
-void pollSerialCommands() {
-  while (Serial.available() > 0) {
-    const char c = (char)Serial.read();
-    if (c == '\r') continue;
-    if (c == '\n') {
-      serialCmdBuf[serialCmdLen] = '\0';
-      processSerialCommand(String(serialCmdBuf));
-      serialCmdLen = 0;
-    } else if (serialCmdLen < sizeof(serialCmdBuf) - 1) {
-      serialCmdBuf[serialCmdLen++] = c;
-    }
-  }
-}
-
-// ============================================================
-// 10) SETUP
+// 8) SETUP
 // ============================================================
 void setup() {
   Serial.begin(115200);
-  delay(1200);
+  delay(1500);
 
   Serial.println();
-  Serial.println("==========================================================");
-  Serial.println("                    YESIL PUAN V2");
-  Serial.println("         WEMOS D1 R32 + MAX98357A SESLI FIRMWARE");
-  Serial.printf ("              Surum: %s\n", FIRMWARE_VERSION);
-  Serial.println("==========================================================");
+  Serial.println("====================================");
+  Serial.println("          YESIL PUAN V2");
+  Serial.println("   WEMOS D1 R32 + MAX98357A PCM");
+  Serial.println("====================================");
   Serial.flush();
 
   pinMode(IR_SENSOR_PIN, INPUT_PULLUP);
   setupAudio();
+  queueBeep(1000, 600);  // Acilista bip duyulmuyorsa sorun donanim/baglanti tarafindadir
 
   // I2C + LCD
   Wire.begin(LCD_SDA_PIN, LCD_SCL_PIN);
@@ -2138,32 +1698,32 @@ void setup() {
   delay(50);
   rfidVersion = mfrc522.PCD_ReadRegister(MFRC522::VersionReg);
   rfidReady = (rfidVersion != 0x00 && rfidVersion != 0xFF);
-  Serial.printf("[RFID] VersionReg: 0x%02X -> %s\n",
-                (unsigned)rfidVersion,
-                rfidReady ? "Okuyucu hazir" : "Okuyucu bulunamadi; baglantilari kontrol edin");
+  Serial.print("[RFID] VersionReg: 0x");
+  Serial.println(rfidVersion, HEX);
+  Serial.println(rfidReady ? "[RFID] Okuyucu hazir." : "[RFID] Okuyucu bulunamadi; baglantilari kontrol edin.");
 
   // Servo PWM (LEDC Timer 0-2 servolara ayrilir; I2S ayri donanim cevre birimidir)
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
   ESP32PWM::allocateTimer(2);
   attachAllServos();
-  Serial.printf("[SERVO] PET(13)=%s | CAM(17)=%s | METAL(4)=%s\n",
-                petAttached ? "OK" : "HATA",
-                glassAttached ? "OK" : "HATA",
-                metalAttached ? "OK" : "HATA");
+  Serial.println(petAttached ? "[SERVO] PET GPIO13 PWM hazir." : "[SERVO] PET GPIO13 PWM HATASI!");
+  Serial.println(glassAttached ? "[SERVO] CAM GPIO17 PWM hazir." : "[SERVO] CAM GPIO17 PWM HATASI!");
+  Serial.println(metalAttached ? "[SERVO] METAL GPIO4 PWM hazir." : "[SERVO] METAL GPIO4 PWM HATASI!");
+  Serial.println("[SERVO] Not: PWM hazir bilgisi fiziksel hareketin kaniti degildir.");
 
   // Wi-Fi - HTTP sunucusu baglanti kurulmasa da baslatilir
   connectWiFiAtStartup();
 
   // HTTP rotalari
-  server.on("/", HTTP_GET, handleRootDashboard);
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/status", HTTP_OPTIONS, handleOptions);
   server.on("/diagnostics", HTTP_GET, handleDiagnostics);
   server.on("/diagnostics", HTTP_OPTIONS, handleOptions);
   server.on("/audio-test", HTTP_GET, handleAudioTest);
   server.on("/audio-test", HTTP_OPTIONS, handleOptions);
-  server.on("/audio-config", HTTP_GET, handleAudioConfig);
+  server.on("/audio-upload", HTTP_POST, handleAudioUploadDone, handleAudioUploadChunk);
+  server.on("/audio-upload", HTTP_OPTIONS, handleOptions);
   server.on("/audio-config", HTTP_POST, handleAudioConfig);
   server.on("/audio-config", HTTP_OPTIONS, handleOptions);
   server.on("/audio-stop", HTTP_POST, handleAudioStop);
@@ -2195,19 +1755,42 @@ void setup() {
   }
 
   printBootDiagnostics();
-  recordEvent("Kurulum tamamlandi");
   Serial.println("[BOOT] Kurulum tamamlandi. Sistem RFID kart bekliyor.");
 }
 
 // ============================================================
-// 11) LOOP (Tamamen bloklamasiz)
+// 9) LOOP (Bloklamasiz)
 // ============================================================
 void loop() {
   const unsigned long now = millis();
 
   server.handleClient();
-  pollSerialCommands();
   maintainWiFi();
+
+  // Seri Monitor: b = bip testi, s = "ready" anons istegi, a = ses ozeti
+  if (Serial.available()) {
+    const int c = Serial.read();
+    if (c == 'b') {
+      queueBeep(1000, 700);
+    } else if (c == 's') {
+      queueAudio(PROMPT_READY);
+    } else if (c == 'a') {
+      Serial.print("[AUDIO-DIAG] ready=");
+      Serial.print(audioReady ? "1" : "0");
+      Serial.print(" playing=");
+      Serial.print(audioPlaying ? "1" : "0");
+      Serial.print(" vol=");
+      Serial.print(audioVolumePercent);
+      Serial.print("% bytes=");
+      Serial.print(audioStreamBytesTotal);
+      Serial.print(" drops=");
+      Serial.print(audioStreamDrops);
+      Serial.print(" wrErr=");
+      Serial.print(audioWriteErrors);
+      Serial.print(" backend=");
+      Serial.println(i2sBackendName());
+    }
+  }
 
   // Periyodik coklu orneklemeli IR kontrolu (~120 ms)
   if (now - lastIrCheckMs >= IR_CHECK_INTERVAL_MS) {
@@ -2218,10 +1801,8 @@ void loop() {
       currentState = "box_full";
       rejectLcdActive = false;
       showLcd("KUTU DOLU", "LUTFEN BOSALTIN");
-      recordEvent("IR: kutu dolu algilandi");
       queueAudio(PROMPT_FULL);
     } else if (currentState == "box_full" && !irBlocked) {
-      recordEvent("IR: engel temizlendi");
       applyReadyOrFullState();
     }
   }
@@ -2236,15 +1817,17 @@ void loop() {
 
   // Acik veya test edilen servoyu millis() ile bloklamadan kapat
   if ((currentState == "open" || currentState == "testing") &&
-      (now - servoActionStartMs >= servoActionDurationMs)) {
+      (millis() - servoActionStartMs >= servoActionDurationMs)) {
     closeAllServos();
-    Serial.printf("[SERVO] %s servo kapali konuma komutlandi.\n", labelForMaterial(activeServoMaterial).c_str());
-    closingStartMs = now;
+    Serial.print("[SERVO] ");
+    Serial.print(labelForMaterial(activeServoMaterial));
+    Serial.println(" servo kapali konuma komutlandi.");
+    closingStartMs = millis();
     currentState = "closing";
   }
 
   // Servo kapanis yerlesme suresi dolunca hazir/dolu durumuna don
-  if (currentState == "closing" && (now - closingStartMs >= SERVO_SETTLE_MS)) {
+  if (currentState == "closing" && (millis() - closingStartMs >= SERVO_SETTLE_MS)) {
     activeScanId = "";
     activeUid = "";
     applyReadyOrFullState();
@@ -2256,14 +1839,12 @@ void loop() {
     activeScanId = "";
     activeUid = "";
     lastErrorMsg = "Tarama zaman asimi (45 sn)";
-    recordEvent("RFID tarama zaman asimi");
     applyReadyOrFullState();
   }
 
-  // Yeni RFID kart okuma (yalnizca ready durumunda + cift okuma korumasi)
-  if (currentState == "ready" && rfidReady && (now - lastRfidReadMs >= RFID_COOLDOWN_MS) &&
+  // Yeni RFID kart okuma (yalnizca ready durumunda)
+  if (currentState == "ready" && rfidReady &&
       mfrc522.PICC_IsNewCardPresent() && mfrc522.PICC_ReadCardSerial()) {
-    lastRfidReadMs = now;
     activeUid = readRfidUidHex();
     const unsigned int prefixLen = min((unsigned int)4, activeUid.length());
     activeScanId = "scan-" + String(now) + "-" + activeUid.substring(0, prefixLen);
@@ -2271,11 +1852,13 @@ void loop() {
     currentState = "waiting";
     lastErrorMsg = "";
     rejectLcdActive = false;
-    rfidScansTotal++;
-    recordEvent("RFID okundu: " + activeUid);
 
     Serial.println();
-    Serial.printf("[RFID] KART OKUNDU | UID=%s | ScanID=%s\n", activeUid.c_str(), activeScanId.c_str());
+    Serial.println("[RFID] KART OKUNDU");
+    Serial.print("[RFID] UID: ");
+    Serial.println(activeUid);
+    Serial.print("[RFID] Scan ID: ");
+    Serial.println(activeScanId);
 
     showLcd("KART OKUNDU", "KAMERA BEKLENIYOR");
     queueAudio(PROMPT_CARD);
@@ -2284,20 +1867,20 @@ void loop() {
     mfrc522.PCD_StopCrypto1();
   }
 
-  // Duzenli seri durum ozeti (10 sn)
+  // Duzenli seri durum mesaji
   if (now - lastSerialStatusMs >= SERIAL_STATUS_INTERVAL_MS) {
     lastSerialStatusMs = now;
-    Serial.printf("[DURUM] %s | WiFi=%s(%ddBm) | IP=%s | IR=%d(%s) | Audio=%s(%%=%u,k=%u) | Heap=%luK | Up=%s\n",
-                  currentState.c_str(),
-                  WiFi.status() == WL_CONNECTED ? "OK" : "YOK",
-                  WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0,
-                  WiFi.localIP().toString().c_str(),
-                  lastIrRaw,
-                  irBlocked ? "ENGEL" : "OK",
-                  audioReady ? "OK" : "ERR",
-                  (unsigned)audioVolumePercent,
-                  (unsigned)getAudioQueueDepth(),
-                  (unsigned long)(ESP.getFreeHeap() / 1024UL),
-                  formatUptime(now).c_str());
+    Serial.print("[DURUM] Sistem=");
+    Serial.print(currentState);
+    Serial.print(" | WiFi=");
+    Serial.print(WiFi.status() == WL_CONNECTED ? "BAGLI" : "BAGLI_DEGIL");
+    Serial.print(" | IP=");
+    Serial.print(WiFi.localIP());
+    Serial.print(" | IR=");
+    Serial.print(lastIrRaw);
+    Serial.print(" | Audio=");
+    Serial.print(audioReady ? "OK" : "ERR");
+    Serial.print(" | Vol=%");
+    Serial.println(audioVolumePercent);
   }
 }

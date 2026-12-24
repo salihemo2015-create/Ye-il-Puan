@@ -1,10 +1,16 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../config/env';
 
-export type VoiceMode = 'gemini_cached' | 'custom_recorded' | 'wemos_local' | 'muted';
+const execFileAsync = promisify(execFile);
+
+export type VoiceMode = 'wemos_stream' | 'gemini_cached' | 'custom_recorded' | 'wemos_local' | 'muted';
+
+export type VoiceClipSource = 'auto' | 'bundled' | 'gemini' | 'custom';
 
 export type GeminiVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
@@ -28,6 +34,7 @@ export interface VoiceClipDefinition {
   label: string;
   triggerHint: string;
   defaultText: string;
+  bundledFileName: string;
 }
 
 export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
@@ -39,6 +46,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Sistem Hazır',
     triggerHint: 'Wi-Fi bağlandığında ve sistem başlarken çalar',
     defaultText: 'Yeşil Puan hazır. Lütfen kartınızı okutunuz.',
+    bundledFileName: 'ready_7ac5fb38.mp3',
   },
   {
     id: 'card',
@@ -48,6 +56,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Kart Okundu',
     triggerHint: 'RFID kart başarıyla okunduğunda çalar',
     defaultText: 'Kartınız okundu. Atığınız inceleniyor, lütfen bekleyiniz.',
+    bundledFileName: 'card_17c9fe19.mp3',
   },
   {
     id: 'pet',
@@ -57,6 +66,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'PET Onaylandı',
     triggerHint: 'Plastik PET şişe doğrulandığında (GPIO13)',
     defaultText: 'Plastik şişe onaylandı. Lütfen atığınızı PET haznesine bırakınız.',
+    bundledFileName: 'pet_73c3262f.mp3',
   },
   {
     id: 'glass',
@@ -66,6 +76,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Cam Onaylandı',
     triggerHint: 'Cam şişe/kavanoz doğrulandığında (GPIO17)',
     defaultText: 'Cam atık onaylandı. Lütfen atığınızı cam haznesine bırakınız.',
+    bundledFileName: 'glass_a5d29b70.mp3',
   },
   {
     id: 'metal',
@@ -75,6 +86,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Metal Onaylandı',
     triggerHint: 'Metal kutu doğrulandığında (GPIO4)',
     defaultText: 'Metal kutu onaylandı. Lütfen atığınızı metal haznesine bırakınız.',
+    bundledFileName: 'metal_d29a914e.mp3',
   },
   {
     id: 'reject',
@@ -84,6 +96,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Atık Reddedildi',
     triggerHint: 'Uygun olmayan veya düşük güvenli atıkta çalar',
     defaultText: 'Üzgünüm, bu atık geri dönüşüm için uygun bulunmadı.',
+    bundledFileName: 'reject_930b940e.mp3',
   },
   {
     id: 'full',
@@ -93,6 +106,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Kutu Dolu / Engel',
     triggerHint: 'IR sensör engel algıladığında çalar',
     defaultText: 'Dikkat, kutu dolu görünüyor. Lütfen hazneyi boşaltınız.',
+    bundledFileName: 'full_777b73cc.mp3',
   },
   {
     id: 'wifi',
@@ -102,6 +116,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Wi-Fi Bağlantısı Yok',
     triggerHint: 'Wemos Wi-Fi bağlantısı koptuğunda çalar',
     defaultText: 'Kablosuz ağ bağlantısı kurulamadı. Tekrar deneniyor.',
+    bundledFileName: 'wifi_7f7636c5.mp3',
   },
   {
     id: 'card_invalid',
@@ -111,6 +126,7 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Geçersiz Kart',
     triggerHint: 'Onaylı olmayan RFID kart okutulduğunda çalar',
     defaultText: 'Kartınız sistemde kayıtlı değil. Lütfen onaylı bir kart kullanınız.',
+    bundledFileName: 'card_invalid_6e017544.mp3',
   },
   {
     id: 'camera_error',
@@ -120,8 +136,13 @@ export const VOICE_CLIP_DEFINITIONS: VoiceClipDefinition[] = [
     label: 'Kamera / Analiz Hatası',
     triggerHint: 'Kamera görüntüsü alınamadığında veya AI hata verdiğinde',
     defaultText: 'Görüntü alınamadı veya analiz tamamlanamadı. Lütfen tekrar deneyiniz.',
+    bundledFileName: 'camera_error_31f20ee4.mp3',
   },
 ];
+
+export const PCM_SAMPLE_RATE = 16000;
+export const PCM_CHANNELS = 1;
+export const PCM_BIT_DEPTH = 16;
 
 export const VALID_CLIP_IDS = new Set<string>(VOICE_CLIP_DEFINITIONS.map((c) => c.id));
 export const GEMINI_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
@@ -169,6 +190,9 @@ export interface VoiceClipView {
   triggerHint: string;
   text: string;
   defaultText: string;
+  bundledAvailable: boolean;
+  bundledFileName: string;
+  bundledSizeBytes: number;
   geminiCached: boolean;
   geminiCacheStale: boolean;
   geminiSizeBytes: number;
@@ -186,9 +210,11 @@ export interface VoiceStudioState {
   volume: number;
   geminiConfigured: boolean;
   ttsModel: string;
+  pcmFormat: { sampleRate: number; channels: number; bitDepth: number };
   updatedAt: string;
   summary: {
     totalClips: number;
+    bundledReadyCount: number;
     geminiReadyCount: number;
     geminiStaleCount: number;
     customReadyCount: number;
@@ -199,6 +225,8 @@ export interface VoiceStudioState {
 const DATA_ROOT = path.resolve(process.cwd(), 'data', 'voice-studio');
 const GEMINI_DIR = path.join(DATA_ROOT, 'gemini');
 const CUSTOM_DIR = path.join(DATA_ROOT, 'custom');
+const PCM_CACHE_DIR = path.join(DATA_ROOT, 'pcm');
+const BUNDLED_DIR = path.resolve(process.cwd(), 'public', 'assets', 'aistudio');
 const CONFIG_FILE = path.join(DATA_ROOT, 'config.json');
 
 // Dedicated v1beta client for Gemini 3.8 TTS (SDK 3.x defaults to v1).
@@ -219,6 +247,22 @@ const inFlightGenerations = new Map<VoiceClipId, Promise<{ buffer: Buffer; mimeT
 function ensureDirs() {
   fs.mkdirSync(GEMINI_DIR, { recursive: true });
   fs.mkdirSync(CUSTOM_DIR, { recursive: true });
+  fs.mkdirSync(PCM_CACHE_DIR, { recursive: true });
+}
+
+export function getClipDefinition(clipId: VoiceClipId): VoiceClipDefinition {
+  const found = VOICE_CLIP_DEFINITIONS.find((c) => c.id === clipId);
+  if (!found) {
+    throw new Error(`Bilinmeyen anons kimliği: ${clipId}`);
+  }
+  return found;
+}
+
+export function getBundledClipPath(clipId: VoiceClipId): string | null {
+  const def = getClipDefinition(clipId);
+  const safeName = path.basename(def.bundledFileName);
+  const full = path.join(BUNDLED_DIR, safeName);
+  return fs.existsSync(full) ? full : null;
 }
 
 export function computeGeminiCacheKey(text: string, voice: GeminiVoiceName, style: string): string {
@@ -257,10 +301,10 @@ function buildDefaultConfig(): StoredVoiceConfig {
     };
   }
   return {
-    mode: 'gemini_cached',
+    mode: 'wemos_stream',
     voice: 'Kore',
     style: 'Net, sıcak, anlaşılır ve güler yüzlü okul asistanı tonu; doğal Türkçe telaffuz',
-    volume: 90,
+    volume: 42,
     updatedAt: new Date().toISOString(),
     clips,
   };
@@ -277,6 +321,7 @@ function readConfig(): StoredVoiceConfig {
     const raw = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as Partial<StoredVoiceConfig>;
     const merged: StoredVoiceConfig = {
       mode:
+        raw.mode === 'wemos_stream' ||
         raw.mode === 'gemini_cached' ||
         raw.mode === 'custom_recorded' ||
         raw.mode === 'wemos_local' ||
@@ -329,6 +374,7 @@ function fileExistsSafe(dir: string, name: string | null): string | null {
 
 export function getVoiceStudioState(): VoiceStudioState {
   const cfg = readConfig();
+  let bundledReadyCount = 0;
   let geminiReadyCount = 0;
   let geminiStaleCount = 0;
   let customReadyCount = 0;
@@ -336,12 +382,15 @@ export function getVoiceStudioState(): VoiceStudioState {
   const clips: VoiceClipView[] = VOICE_CLIP_DEFINITIONS.map((def) => {
     const entry = cfg.clips[def.id];
     const expectedKey = computeGeminiCacheKey(entry.text, cfg.voice, cfg.style);
+    const bundledPath = getBundledClipPath(def.id);
+    const bundledAvailable = Boolean(bundledPath);
     const geminiPath = fileExistsSafe(GEMINI_DIR, entry.geminiFileName);
     const geminiCached = Boolean(geminiPath);
     const geminiCacheStale = geminiCached && entry.geminiCacheKey !== expectedKey;
     const customPath = fileExistsSafe(CUSTOM_DIR, entry.customFileName);
     const customRecorded = Boolean(customPath);
 
+    if (bundledAvailable) bundledReadyCount++;
     if (geminiCached && !geminiCacheStale) geminiReadyCount++;
     if (geminiCacheStale) geminiStaleCount++;
     if (customRecorded) customReadyCount++;
@@ -355,6 +404,9 @@ export function getVoiceStudioState(): VoiceStudioState {
       triggerHint: def.triggerHint,
       text: entry.text,
       defaultText: def.defaultText,
+      bundledAvailable,
+      bundledFileName: def.bundledFileName,
+      bundledSizeBytes: bundledPath ? fs.statSync(bundledPath).size : 0,
       geminiCached,
       geminiCacheStale,
       geminiSizeBytes: geminiPath ? fs.statSync(geminiPath).size : 0,
@@ -373,9 +425,15 @@ export function getVoiceStudioState(): VoiceStudioState {
     volume: cfg.volume,
     geminiConfigured: Boolean(env.geminiApiKey),
     ttsModel: GEMINI_TTS_MODEL,
+    pcmFormat: {
+      sampleRate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      bitDepth: PCM_BIT_DEPTH,
+    },
     updatedAt: cfg.updatedAt,
     summary: {
       totalClips: VOICE_CLIP_DEFINITIONS.length,
+      bundledReadyCount,
       geminiReadyCount,
       geminiStaleCount,
       customReadyCount,
@@ -622,31 +680,53 @@ export function deleteGeminiClipCache(clipId: VoiceClipId): VoiceStudioState {
   return getVoiceStudioState();
 }
 
-export async function resolveClipAudioForPlayback(
+function resolveClipFileForPlayback(
   clipId: VoiceClipId,
-  source: 'auto' | 'gemini' | 'custom'
-): Promise<
-  | { ok: true; buffer: Buffer; mimeType: string; cached: boolean; source: 'gemini' | 'custom' }
-  | { ok: false; statusCode: number; errorCode: string; message: string }
-> {
+  source: VoiceClipSource
+):
+  | { ok: true; filePath: string; mimeType: string; source: 'bundled' | 'gemini' | 'custom' }
+  | { ok: false; statusCode: number; errorCode: string; message: string } {
   const cfg = readConfig();
   const entry = cfg.clips[clipId];
 
-  const tryReadCustom = () => {
-    const customPath = fileExistsSafe(CUSTOM_DIR, entry.customFileName);
-    if (!customPath) return null;
+  const getCustom = () => {
+    const p = fileExistsSafe(CUSTOM_DIR, entry.customFileName);
+    if (!p) return null;
     return {
       ok: true as const,
-      buffer: fs.readFileSync(customPath),
+      filePath: p,
       mimeType: entry.customMimeType || 'audio/webm',
-      cached: true,
       source: 'custom' as const,
     };
   };
 
+  const getBundled = () => {
+    const p = getBundledClipPath(clipId);
+    if (!p) return null;
+    return {
+      ok: true as const,
+      filePath: p,
+      mimeType: 'audio/mpeg',
+      source: 'bundled' as const,
+    };
+  };
+
+  if (source === 'bundled') {
+    const bundled = getBundled();
+    if (!bundled) {
+      return {
+        ok: false,
+        statusCode: 404,
+        errorCode: 'BUNDLED_CLIP_NOT_FOUND',
+        message: 'Bu anons için yüklenmiş varsayılan MP3 dosyası bulunamadı.',
+      };
+    }
+    return bundled;
+  }
+
   if (source === 'custom') {
-    const res = tryReadCustom();
-    if (!res) {
+    const custom = getCustom();
+    if (!custom) {
       return {
         ok: false,
         statusCode: 404,
@@ -654,18 +734,25 @@ export async function resolveClipAudioForPlayback(
         message: 'Bu anons için henüz kendi ses kaydınız eklenmemiş.',
       };
     }
-    return res;
+    return custom;
   }
 
   if (source === 'gemini') {
-    const res = await getOrGenerateGeminiClip(clipId, false);
-    if (!res.ok) return res;
-    return { ok: true, buffer: res.buffer, mimeType: res.mimeType, cached: res.cached, source: 'gemini' };
+    const p = fileExistsSafe(GEMINI_DIR, entry.geminiFileName);
+    if (!p) {
+      return {
+        ok: false,
+        statusCode: 404,
+        errorCode: 'GEMINI_CLIP_NOT_READY',
+        message: 'Gemini önbellek dosyası henüz oluşturulmadı.',
+      };
+    }
+    return { ok: true, filePath: p, mimeType: 'audio/wav', source: 'gemini' };
   }
 
   // source === 'auto'
   if (cfg.mode === 'custom_recorded') {
-    const custom = tryReadCustom();
+    const custom = getCustom();
     if (custom) return custom;
     return {
       ok: false,
@@ -675,16 +762,221 @@ export async function resolveClipAudioForPlayback(
     };
   }
 
-  if (cfg.mode === 'gemini_cached') {
-    const res = await getOrGenerateGeminiClip(clipId, false);
-    if (!res.ok) return res;
-    return { ok: true, buffer: res.buffer, mimeType: res.mimeType, cached: res.cached, source: 'gemini' };
+  if (cfg.mode === 'wemos_stream' || cfg.mode === 'wemos_local') {
+    const custom = getCustom();
+    if (custom) return custom;
+    const bundled = getBundled();
+    if (bundled) return bundled;
+    const geminiPath = fileExistsSafe(GEMINI_DIR, entry.geminiFileName);
+    if (geminiPath) return { ok: true, filePath: geminiPath, mimeType: 'audio/wav', source: 'gemini' };
+    return {
+      ok: false,
+      statusCode: 404,
+      errorCode: 'CLIP_NOT_FOUND',
+      message: 'Bu anons için oynatılabilir bir ses dosyası bulunamadı.',
+    };
   }
 
   return {
     ok: false,
     statusCode: 409,
     errorCode: 'MODE_NOT_BROWSER_AUDIO',
-    message: 'Aktif ses modu tarayıcıdan ses çalmayı kullanmıyor.',
+    message: 'Aktif ses modu ses dosyası oynatmayı kullanmıyor.',
   };
+}
+
+export async function resolveClipAudioForPlayback(
+  clipId: VoiceClipId,
+  source: VoiceClipSource
+): Promise<
+  | { ok: true; buffer: Buffer; mimeType: string; cached: boolean; source: 'bundled' | 'gemini' | 'custom' }
+  | { ok: false; statusCode: number; errorCode: string; message: string }
+> {
+  const cfg = readConfig();
+
+  if (source === 'gemini' || (source === 'auto' && cfg.mode === 'gemini_cached')) {
+    const res = await getOrGenerateGeminiClip(clipId, false);
+    if (!res.ok) return res;
+    return { ok: true, buffer: res.buffer, mimeType: res.mimeType, cached: res.cached, source: 'gemini' };
+  }
+
+  const resolved = resolveClipFileForPlayback(clipId, source);
+  if (!resolved.ok) return resolved;
+  return {
+    ok: true,
+    buffer: fs.readFileSync(resolved.filePath),
+    mimeType: resolved.mimeType,
+    cached: true,
+    source: resolved.source,
+  };
+}
+
+const inFlightPcm = new Map<
+  string,
+  Promise<{ buffer: Buffer; cached: boolean; durationMs: number }>
+>();
+
+export async function getOrConvertClipPcm(
+  clipId: VoiceClipId,
+  source: VoiceClipSource = 'auto'
+): Promise<
+  | {
+      ok: true;
+      buffer: Buffer;
+      source: 'bundled' | 'gemini' | 'custom';
+      cached: boolean;
+      sampleRate: number;
+      channels: number;
+      bitDepth: number;
+      durationMs: number;
+    }
+  | { ok: false; statusCode: number; errorCode: string; message: string }
+> {
+  const cfg = readConfig();
+  let filePath: string | null = null;
+  let resolvedSource: 'bundled' | 'gemini' | 'custom' = 'bundled';
+
+  if (source === 'gemini' || (source === 'auto' && cfg.mode === 'gemini_cached')) {
+    const gen = await getOrGenerateGeminiClip(clipId, false);
+    if (!gen.ok) return gen;
+    filePath = path.join(GEMINI_DIR, `${clipId}.wav`);
+    resolvedSource = 'gemini';
+  } else {
+    const resolved = resolveClipFileForPlayback(clipId, source);
+    if (!resolved.ok) return resolved;
+    filePath = resolved.filePath;
+    resolvedSource = resolved.source;
+  }
+
+  if (!filePath || !fs.existsSync(filePath)) {
+    return {
+      ok: false,
+      statusCode: 404,
+      errorCode: 'CLIP_FILE_MISSING',
+      message: 'Kaynak ses dosyası bulunamadı.',
+    };
+  }
+
+  ensureDirs();
+  const stat = fs.statSync(filePath);
+  const hash = crypto
+    .createHash('sha256')
+    .update(`${filePath}:${stat.size}:${Math.floor(stat.mtimeMs)}:${PCM_SAMPLE_RATE}:v1`)
+    .digest('hex')
+    .slice(0, 16);
+  const cacheFile = path.join(PCM_CACHE_DIR, `${clipId}_${resolvedSource}_${hash}.pcm`);
+
+  if (fs.existsSync(cacheFile)) {
+    const buf = fs.readFileSync(cacheFile);
+    if (buf.length >= 2 && buf.length % 2 === 0) {
+      const durationMs = Math.round((buf.length / (PCM_SAMPLE_RATE * 2)) * 1000);
+      return {
+        ok: true,
+        buffer: buf,
+        source: resolvedSource,
+        cached: true,
+        sampleRate: PCM_SAMPLE_RATE,
+        channels: PCM_CHANNELS,
+        bitDepth: PCM_BIT_DEPTH,
+        durationMs,
+      };
+    }
+  }
+
+  const running = inFlightPcm.get(cacheFile);
+  if (running) {
+    const r = await running;
+    return {
+      ok: true,
+      buffer: r.buffer,
+      source: resolvedSource,
+      cached: r.cached,
+      sampleRate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      bitDepth: PCM_BIT_DEPTH,
+      durationMs: r.durationMs,
+    };
+  }
+
+  const work = (async () => {
+    const tmpFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-nostdin',
+          '-loglevel',
+          'error',
+          '-y',
+          '-i',
+          filePath!,
+          '-af',
+          'highpass=f=80,alimiter=limit=0.89',
+          '-ar',
+          String(PCM_SAMPLE_RATE),
+          '-ac',
+          String(PCM_CHANNELS),
+          '-f',
+          's16le',
+          tmpFile,
+        ],
+        { timeout: 15000 }
+      );
+      let pcm = fs.readFileSync(tmpFile);
+      if (pcm.length % 2 !== 0) {
+        pcm = pcm.subarray(0, pcm.length - 1);
+      }
+      if (pcm.length < 2) {
+        throw new Error('Dönüştürülen PCM verisi boş.');
+      }
+
+      // Eski aynı clip+source önbelleklerini temizle
+      const prefix = `${clipId}_${resolvedSource}_`;
+      for (const existing of fs.readdirSync(PCM_CACHE_DIR)) {
+        if (existing.startsWith(prefix) && existing.endsWith('.pcm') && existing !== path.basename(cacheFile)) {
+          fs.unlinkSync(path.join(PCM_CACHE_DIR, existing));
+        }
+      }
+
+      fs.renameSync(tmpFile, cacheFile);
+      const durationMs = Math.round((pcm.length / (PCM_SAMPLE_RATE * 2)) * 1000);
+      return { buffer: pcm, cached: false, durationMs };
+    } finally {
+      if (fs.existsSync(tmpFile)) {
+        try {
+          fs.unlinkSync(tmpFile);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    }
+  })();
+
+  inFlightPcm.set(cacheFile, work);
+  try {
+    const result = await work;
+    return {
+      ok: true,
+      buffer: result.buffer,
+      source: resolvedSource,
+      cached: result.cached,
+      sampleRate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      bitDepth: PCM_BIT_DEPTH,
+      durationMs: result.durationMs,
+    };
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    const missingFfmpeg = raw.includes('ENOENT');
+    return {
+      ok: false,
+      statusCode: missingFfmpeg ? 501 : 500,
+      errorCode: missingFfmpeg ? 'FFMPEG_UNAVAILABLE' : 'PCM_CONVERT_FAILED',
+      message: missingFfmpeg
+        ? 'Sunucuda ffmpeg bulunamadı; tarayıcı tarafı PCM dönüştürme yedeği kullanılmalıdır.'
+        : `Ses PCM dönüştürme hatası: ${raw.slice(0, 180)}`,
+    };
+  } finally {
+    inFlightPcm.delete(cacheFile);
+  }
 }

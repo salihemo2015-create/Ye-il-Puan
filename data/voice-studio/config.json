@@ -1,0 +1,119 @@
+{
+  "mode": "wemos_stream",
+  "voice": "Kore",
+  "style": "Net, sıcak, anlaşılır ve güler yüzlü okul asistanı tonu; doğal Türkçe telaffuz",
+  "volume": 42,
+  "updatedAt": "2026-12-24T07:08:43.177Z",
+  "clips": {
+    "ready": {
+      "text": "Yeşil Puan hazır. Lütfen kartınızı okutunuz.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "card": {
+      "text": "Kartınız okundu. Atığınız inceleniyor, lütfen bekleyiniz.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "pet": {
+      "text": "Plastik şişe onaylandı. Lütfen atığınızı PET haznesine bırakınız.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "glass": {
+      "text": "Cam atık onaylandı. Lütfen atığınızı cam haznesine bırakınız.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "metal": {
+      "text": "Metal kutu onaylandı. Lütfen atığınızı metal haznesine bırakınız.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "reject": {
+      "text": "Üzgünüm, bu atık geri dönüşüm için uygun bulunmadı.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "full": {
+      "text": "Dikkat, kutu dolu görünüyor. Lütfen hazneyi boşaltınız.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "wifi": {
+      "text": "Kablosuz ağ bağlantısı kurulamadı. Tekrar deneniyor.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "card_invalid": {
+      "text": "Kartınız sistemde kayıtlı değil. Lütfen onaylı bir kart kullanınız.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    },
+    "camera_error": {
+      "text": "Görüntü alınamadı veya analiz tamamlanamadı. Lütfen tekrar deneyiniz.",
+      "geminiCacheKey": null,
+      "geminiFileName": null,
+      "geminiSizeBytes": 0,
+      "geminiUpdatedAt": null,
+      "customFileName": null,
+      "customMimeType": null,
+      "customSizeBytes": 0,
+      "customUpdatedAt": null
+    }
+  }
+}

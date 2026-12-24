@@ -16,6 +16,7 @@ import {
   Volume2,
   VolumeX,
   Cpu,
+  Radio,
 } from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton } from '../../components/UiStates';
 import { api, ApiError } from '../../lib/api';
@@ -28,9 +29,13 @@ import {
   fetchClipBlob,
   playClipBlobNow,
   queueVoicePrompt,
+  setWemosAudioVolume,
   stopVoicePlayback,
+  streamClipToWemos,
+  triggerWemosBeep,
   type GeminiVoiceName,
   type VoiceClipId,
+  type VoiceClipSource,
   type VoiceMode,
   type VoiceStudioState,
 } from '../../lib/voiceClient';
@@ -50,9 +55,15 @@ const MODE_CARDS: Array<{
   icon: React.ReactNode;
 }> = [
   {
+    id: 'wemos_stream',
+    title: 'Wemos Canlı PCM Akışı (Önerilen)',
+    desc: 'Yüklenen 10 MP3 anlık 16 kHz PCM formatına çevrilip Wemos hoparlörüne (/audio-upload) aktarılır. Sketch boyutu çok küçüktür.',
+    icon: <Radio className="w-4 h-4" />,
+  },
+  {
     id: 'gemini_cached',
     title: 'Gemini AI Sesi (Önbellekli)',
-    desc: 'Her cümle ilk söylendiğinde üretilip kaydedilir; sonrasında sıfır API çağrısıyla çalar.',
+    desc: 'Her cümle ilk söylendiğinde üretilip kaydedilir; tarayıcıda sıfır API çağrısıyla çalar.',
     icon: <Sparkles className="w-4 h-4" />,
   },
   {
@@ -63,8 +74,8 @@ const MODE_CARDS: Array<{
   },
   {
     id: 'wemos_local',
-    title: 'Wemos MAX98357A Hoparlör',
-    desc: 'Sesler kartın dahili flash belleğinden (/audio-test) çalınır.',
+    title: 'Wemos Dahili Flash (Eski)',
+    desc: 'audio_prompts.h gömülü eski firmware için (/audio-test).',
     icon: <Cpu className="w-4 h-4" />,
   },
   {
@@ -258,7 +269,7 @@ export const AdminVoiceStudio: React.FC = () => {
     }
   };
 
-  const handlePlay = async (clipId: VoiceClipId, source: 'auto' | 'gemini' | 'custom') => {
+  const handlePlay = async (clipId: VoiceClipId, source: VoiceClipSource, forceBrowser = false) => {
     if (!state) return;
     setBusyClip(clipId);
     setError(null);
@@ -268,6 +279,7 @@ export const AdminVoiceStudio: React.FC = () => {
         volume: state.volume,
         wemosIp,
         source,
+        forceBrowser,
       });
       if (!result.ok) {
         setError(result.error || 'Ses oynatılamadı.');
@@ -281,11 +293,58 @@ export const AdminVoiceStudio: React.FC = () => {
         );
         const refreshed = await api.get<VoiceStudioState>('/api/admin/voice/state').catch(() => null);
         if (refreshed) setState(refreshed);
+      } else if (result.source === 'bundled') {
+        setStatusMsg(`${clipId} yüklü MP3 dosyasından tarayıcıda oynatıldı.`);
       } else if (result.source === 'custom') {
         setStatusMsg(`${clipId} kendi ses kaydınızdan çalındı.`);
+      } else if (result.source === 'wemos_stream') {
+        setStatusMsg(
+          `${clipId} 16 kHz PCM olarak Wemos MAX98357A hoparlörüne aktarıldı (${formatKb(result.bytesSent ?? 0)}${result.cached ? ', önbellekten' : ''}).`
+        );
       } else if (result.source === 'wemos') {
         setStatusMsg(`${clipId} komutu Wemos MAX98357A hoparlörüne gönderildi.`);
       }
+    } finally {
+      setBusyClip(null);
+    }
+  };
+
+  const handleStreamToWemos = async (clipId: VoiceClipId, source: VoiceClipSource = 'auto') => {
+    if (!state) return;
+    if (!wemosIp.trim()) {
+      setError('Önce Donanım / IP Ayarları sekmesinden Wemos D1 R32 IP adresini kaydedin.');
+      return;
+    }
+    setBusyClip(clipId);
+    setError(null);
+    setStatusMsg(`${clipId} 16 kHz mono PCM formatına çevrilip Wemos hoparlörüne gönderiliyor...`);
+    try {
+      const res = await streamClipToWemos(wemosIp, clipId, {
+        source,
+        volume: state.volume,
+      });
+      setStatusMsg(
+        `${clipId} Wemos'ta oynatıldı (${res.source}, ${formatKb(res.bytesSent)}, ~${(res.durationMs / 1000).toFixed(1)} sn${res.cached ? ', önbellek' : ''}).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Wemos PCM ses akışı başarısız oldu.');
+    } finally {
+      setBusyClip(null);
+    }
+  };
+
+  const handleWemosBeepTest = async () => {
+    if (!wemosIp.trim()) {
+      setError('Önce Donanım / IP Ayarları sekmesinden Wemos D1 R32 IP adresini kaydedin.');
+      return;
+    }
+    setBusyClip('__beep__');
+    setError(null);
+    try {
+      await triggerWemosBeep(wemosIp, 1000, 600);
+      setStatusMsg('Wemos MAX98357A hoparlörüne 1000 Hz bip testi gönderildi.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Wemos bip testi başarısız.');
     } finally {
       setBusyClip(null);
     }
@@ -456,19 +515,30 @@ export const AdminVoiceStudio: React.FC = () => {
         <div>
           <h1 className="font-display text-2xl font-bold text-[#19372A]">Ses Stüdyosu</h1>
           <p className="text-sm text-[#718277] mt-0.5">
-            Gemini önbellekli TTS sesleri, sırayla kendi ses kaydınız ve Wemos MAX98357A çıkışı arasında tek tıkla geçiş yapın.
+            Yüklenen 10 MP3 anonsunu 16 kHz mono PCM olarak Wemos MAX98357A hoparlörüne canlı aktarın veya Gemini/kendi ses kaydınızı seçin.
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={exportingHeader}
-          onClick={handleExportAudioHeader}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#123E2C] hover:bg-[#178653] text-white text-xs font-semibold disabled:opacity-60"
-        >
-          <Download className="w-4 h-4" />
-          {exportingHeader ? 'Dönüştürülüyor...' : 'audio_prompts.h Dışa Aktar'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busyClip === '__beep__'}
+            onClick={handleWemosBeepTest}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#E8F5EC] hover:bg-[#DCE7DE] text-[#123E2C] text-xs font-semibold disabled:opacity-60"
+          >
+            <Volume2 className="w-4 h-4" />
+            {busyClip === '__beep__' ? 'Gönderiliyor...' : 'Wemos Bip Testi'}
+          </button>
+          <button
+            type="button"
+            disabled={exportingHeader}
+            onClick={handleExportAudioHeader}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#123E2C] hover:bg-[#178653] text-white text-xs font-semibold disabled:opacity-60"
+          >
+            <Download className="w-4 h-4" />
+            {exportingHeader ? 'Dönüştürülüyor...' : 'audio_prompts.h Dışa Aktar'}
+          </button>
+        </div>
       </div>
 
       {error && <ErrorBanner message={error} />}
@@ -485,7 +555,7 @@ export const AdminVoiceStudio: React.FC = () => {
       )}
 
       {/* Mod Seçimi */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {MODE_CARDS.map((card) => {
           const active = state.mode === card.id;
           return (
@@ -580,8 +650,14 @@ export const AdminVoiceStudio: React.FC = () => {
                 max={100}
                 value={state.volume}
                 onChange={(e) => setState({ ...state, volume: Number(e.target.value) })}
-                onMouseUp={() => patchConfig({ volume: state.volume })}
-                onTouchEnd={() => patchConfig({ volume: state.volume })}
+                onMouseUp={() => {
+                  void patchConfig({ volume: state.volume });
+                  if (wemosIp.trim()) void setWemosAudioVolume(wemosIp, state.volume).catch(() => undefined);
+                }}
+                onTouchEnd={() => {
+                  void patchConfig({ volume: state.volume });
+                  if (wemosIp.trim()) void setWemosAudioVolume(wemosIp, state.volume).catch(() => undefined);
+                }}
                 className="w-full accent-[#178653]"
               />
             </div>
@@ -780,6 +856,9 @@ export const AdminVoiceStudio: React.FC = () => {
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-3 text-[#718277]">
+                  <span className={clip.bundledAvailable ? 'text-[#178653] font-semibold' : 'text-[#D95757]'}>
+                    Yüklü MP3: {clip.bundledAvailable ? `Hazır (${formatKb(clip.bundledSizeBytes)})` : 'Bulunamadı'}
+                  </span>
                   <span className={clip.geminiCached ? (clip.geminiCacheStale ? 'text-[#B47412] font-semibold' : 'text-[#178653] font-semibold') : ''}>
                     Gemini: {clip.geminiCached ? (clip.geminiCacheStale ? `Güncellenmeli (${formatKb(clip.geminiSizeBytes)})` : `Önbellekte (${formatKb(clip.geminiSizeBytes)})`) : 'Henüz üretilmedi'}
                   </span>
@@ -789,13 +868,31 @@ export const AdminVoiceStudio: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {clip.bundledAvailable && (
+                    <button
+                      type="button"
+                      disabled={busyClip === clip.id}
+                      onClick={() => handlePlay(clip.id, 'bundled', true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8F5EC] hover:bg-[#DCE7DE] text-[#123E2C] font-semibold"
+                    >
+                      <Play className="w-3 h-3" /> MP3 Dinle
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busyClip === clip.id}
-                    onClick={() => handlePlay(clip.id, 'gemini')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8F5EC] hover:bg-[#DCE7DE] text-[#123E2C] font-semibold"
+                    onClick={() => handleStreamToWemos(clip.id, 'auto')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#178653] hover:bg-[#123E2C] text-white font-semibold"
                   >
-                    <Play className="w-3 h-3" /> Gemini Dinle
+                    <Radio className="w-3 h-3" /> Wemos&apos;ta Çal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyClip === clip.id}
+                    onClick={() => handlePlay(clip.id, 'gemini', true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DCE7DE] hover:bg-[#F5F8F5] text-[#123E2C] font-semibold"
+                  >
+                    <Play className="w-3 h-3" /> Gemini
                   </button>
                   <button
                     type="button"

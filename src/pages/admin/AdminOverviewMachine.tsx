@@ -36,7 +36,7 @@ import {
   type WemosStatusResponse,
 } from '../../lib/hardwareClient';
 import type { DeviceConfig, MaterialType, RecyclingEvent } from '../../types';
-import { triggerVoiceEventForMachine, type VoiceClipId } from '../../lib/voiceClient';
+import { isVoiceClipId, triggerVoiceEventForMachine, type VoiceClipId } from '../../lib/voiceClient';
 
 interface OverviewPayload {
   kpis_24h: { items: number; weight_kg: number; points: number; active_students: number };
@@ -119,6 +119,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
   const liveObjectUrlRef = useRef<string | null>(null);
   const stageHoldUntilRef = useRef<number>(0);
   const prevWemosStateRef = useRef<string | null>(null);
+  const lastSeenAudioSeqRef = useRef<number | null>(null);
 
   const revokeLiveObjectUrl = () => {
     if (liveObjectUrlRef.current) {
@@ -349,6 +350,7 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
         wemosConnected = true;
         setWemosReachable('ok');
         setWemosStatus(status);
+        lastSeenAudioSeqRef.current = status.audioRequestSeq;
         if (diag) setWemosDiagnostics(diag);
         setStage('idle');
         setStageNote(
@@ -477,6 +479,15 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
             setWemosError(null);
           }
           prevWemosStateRef.current = st.state;
+
+          if (lastSeenAudioSeqRef.current === null) {
+            lastSeenAudioSeqRef.current = st.audioRequestSeq;
+          } else if (st.audioRequestSeq > 0 && st.audioRequestSeq !== lastSeenAudioSeqRef.current) {
+            lastSeenAudioSeqRef.current = st.audioRequestSeq;
+            if (st.audioRequestClip && isVoiceClipId(st.audioRequestClip)) {
+              void triggerVoiceEventForMachine(st.audioRequestClip, config.wemos_ip);
+            }
+          }
 
           if (st.state === 'waiting' && st.scanId && !processedScansRef.current.has(st.scanId)) {
             busyRef.current = true;

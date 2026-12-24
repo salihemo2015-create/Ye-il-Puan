@@ -34,6 +34,11 @@ export interface WemosStatusResponse {
   ip: string;
   rssi: number | null;
   uptimeMs: number | null;
+  audioReady: boolean | null;
+  audioPlaying: boolean;
+  audioVolume: number | null;
+  audioRequestClip: string;
+  audioRequestSeq: number;
 }
 
 export interface WemosDiagnosticsResponse {
@@ -201,6 +206,11 @@ export function normalizeWemosStatus(rawInput: unknown): WemosStatusResponse {
     ip: typeof raw.ip === 'string' ? raw.ip : '',
     rssi: Number.isFinite(rssiVal) ? rssiVal : null,
     uptimeMs: Number.isFinite(uptimeVal) ? uptimeVal : null,
+    audioReady: optBool(raw.audioReady),
+    audioPlaying: Boolean(raw.audioPlaying),
+    audioVolume: Number.isFinite(Number(raw.audioVolume)) ? Number(raw.audioVolume) : null,
+    audioRequestClip: typeof raw.audioRequestClip === 'string' ? raw.audioRequestClip : '',
+    audioRequestSeq: Number.isFinite(Number(raw.audioRequestSeq)) && Number(raw.audioRequestSeq) >= 0 ? Number(raw.audioRequestSeq) : 0,
   };
 }
 
