@@ -20,6 +20,8 @@ export const env = {
   adminSessionSecretFromEnv: Boolean((process.env.ADMIN_SESSION_SECRET || '').trim()),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim(),
+  deviceAudioKey: (process.env.DEVICE_AUDIO_KEY || '').trim(),
+  supabaseVoiceBucket: (process.env.SUPABASE_VOICE_BUCKET || 'voice-clips').trim(),
 };
 
 export type SupabaseKeyRole = 'missing' | 'anon' | 'service_role' | 'unknown';

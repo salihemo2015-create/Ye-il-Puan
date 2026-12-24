@@ -27,5 +27,9 @@ services:
         generateValue: true
       - key: GEMINI_API_KEY
         sync: false
+      - key: DEVICE_AUDIO_KEY
+        sync: false
+      - key: SUPABASE_VOICE_BUCKET
+        value: voice-clips
       - key: APP_ORIGIN
         sync: false

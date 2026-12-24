@@ -47,6 +47,50 @@ export async function decodeAudioBlobTo16kHzPcm(blob: Blob): Promise<Int16Array>
   }
 }
 
+export function encodeInt16PcmToWavBlob(pcm: Int16Array, sampleRate = 16000): Blob {
+  const dataBytes = pcm.length * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM subchunk size
+  view.setUint16(20, 1, true); // Linear PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byteRate = rate * channels * bytesPerSample
+  view.setUint16(32, 2, true); // blockAlign
+  view.setUint16(34, 16, true); // 16-bit
+  writeAscii(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  for (let i = 0; i < pcm.length; i++) {
+    view.setInt16(44 + i * 2, pcm[i], true);
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+export async function convertAudioBlobTo16kMonoWavBlob(
+  blob: Blob
+): Promise<{ blob: Blob; sampleCount: number; durationMs: number }> {
+  const pcm = await decodeAudioBlobTo16kHzPcm(blob);
+  const wavBlob = encodeInt16PcmToWavBlob(pcm, 16000);
+  return {
+    blob: wavBlob,
+    sampleCount: pcm.length,
+    durationMs: Math.round((pcm.length / 16000) * 1000),
+  };
+}
+
 export function encodePcmToImaAdpcm(pcm: Int16Array): EncodedImaClip {
   if (pcm.length === 0) {
     return {

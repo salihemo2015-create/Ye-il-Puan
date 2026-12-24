@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { encodePcmToWav } from './audioFormat';
 import {
   VOICE_CLIP_DEFINITIONS,
   computeGeminiCacheKey,
+  deleteCustomClipAudio,
   getBundledClipPath,
-  getOrConvertClipPcm,
   isValidVoiceClipId,
   normalizeCustomAudioMime,
+  resolveDeviceClipPcm,
+  saveCustomClipAudio,
 } from './voiceService';
 
 test('VOICE_CLIP_DEFINITIONS matches all 10 Arduino audio_prompts.h entries in order', () => {
@@ -30,25 +36,50 @@ test('VOICE_CLIP_DEFINITIONS matches all 10 Arduino audio_prompts.h entries in o
   VOICE_CLIP_DEFINITIONS.forEach((clip, idx) => {
     assert.equal(clip.order, idx);
     assert.equal(isValidVoiceClipId(clip.id), true);
+    assert.ok(getBundledClipPath(clip.id), `Missing bundled MP3 for ${clip.id}`);
   });
   assert.equal(isValidVoiceClipId('unknown_clip'), false);
 });
 
-test('all 10 bundled MP3 prompt files exist and convert to 16kHz mono s16le PCM', async () => {
-  for (const def of VOICE_CLIP_DEFINITIONS) {
-    const filePath = getBundledClipPath(def.id);
-    assert.ok(filePath, `Missing bundled MP3 for ${def.id}: ${def.bundledFileName}`);
-    const pcmRes = await getOrConvertClipPcm(def.id, 'bundled');
-    assert.equal(pcmRes.ok, true, pcmRes.ok ? '' : pcmRes.message);
-    if (pcmRes.ok) {
-      assert.equal(pcmRes.sampleRate, 16000);
-      assert.equal(pcmRes.channels, 1);
-      assert.equal(pcmRes.bitDepth, 16);
-      assert.equal(pcmRes.source, 'bundled');
-      assert.equal(pcmRes.buffer.length % 2, 0, `${def.id} PCM must be 16-bit aligned`);
-      assert.ok(pcmRes.buffer.length > 32000, `${def.id} PCM too short (${pcmRes.buffer.length} B)`);
-      assert.ok(pcmRes.durationMs >= 2000, `${def.id} duration too short`);
+test('saveCustomClipAudio stores 16kHz mono WAV and resolveDeviceClipPcm returns headerless PCM without ffmpeg', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yesil-voice-svc-test-'));
+  const prevDir = process.env.VOICE_DATA_DIR;
+  process.env.VOICE_DATA_DIR = tmpDir;
+
+  try {
+    const rawPcm = Buffer.alloc(1600 * 2);
+    for (let i = 0; i < 1600; i++) {
+      rawPcm.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 800 * i) / 16000) * 10000), i * 2);
     }
+    const wav = encodePcmToWav(rawPcm, 16000);
+
+    // Reject raw MP3 (browser must convert to WAV via Web Audio API first)
+    const rejectedMp3 = await saveCustomClipAudio('pet', wav.toString('base64'), 'audio/mpeg');
+    assert.equal(rejectedMp3.ok, false);
+
+    // Accept genuine WAV and serve exact headerless PCM
+    const saved = await saveCustomClipAudio('pet', wav.toString('base64'), 'audio/wav');
+    assert.equal(saved.ok, true, saved.ok ? '' : saved.message);
+
+    const devPcm = await resolveDeviceClipPcm('pet');
+    assert.equal(devPcm.ok, true, devPcm.ok ? '' : devPcm.message);
+    if (devPcm.ok) {
+      assert.equal(devPcm.sampleRate, 16000);
+      assert.equal(devPcm.channels, 1);
+      assert.equal(devPcm.bitDepth, 16);
+      assert.equal(devPcm.source, 'custom');
+      assert.deepEqual(devPcm.buffer, rawPcm);
+    }
+
+    // Delete removes clip so device endpoint returns 404
+    await deleteCustomClipAudio('pet');
+    const afterDelete = await resolveDeviceClipPcm('pet');
+    assert.equal(afterDelete.ok, false);
+    if (!afterDelete.ok) assert.equal(afterDelete.statusCode, 404);
+  } finally {
+    if (prevDir === undefined) delete process.env.VOICE_DATA_DIR;
+    else process.env.VOICE_DATA_DIR = prevDir;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
@@ -65,15 +96,16 @@ test('computeGeminiCacheKey changes when text, voice, or style changes', () => {
   assert.notEqual(base, diffStyle);
 });
 
-test('normalizeCustomAudioMime accepts browser recordings and rejects invalid types', () => {
-  assert.deepEqual(normalizeCustomAudioMime('audio/webm;codecs=opus'), {
-    mimeType: 'audio/webm',
-    ext: 'webm',
+test('normalizeCustomAudioMime accepts only WAV and rejects non-WAV uploads', () => {
+  assert.deepEqual(normalizeCustomAudioMime('audio/wav'), {
+    mimeType: 'audio/wav',
+    ext: 'wav',
   });
   assert.deepEqual(normalizeCustomAudioMime('audio/x-wav'), {
     mimeType: 'audio/wav',
     ext: 'wav',
   });
-  assert.equal(normalizeCustomAudioMime('video/mp4'), null);
+  assert.equal(normalizeCustomAudioMime('audio/mpeg'), null);
+  assert.equal(normalizeCustomAudioMime('audio/webm;codecs=opus'), null);
   assert.equal(normalizeCustomAudioMime('text/plain'), null);
 });

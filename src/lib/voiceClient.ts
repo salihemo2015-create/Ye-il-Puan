@@ -54,6 +54,8 @@ export interface VoiceClipView {
   customMimeType: string | null;
   customSizeBytes: number;
   customUpdatedAt: string | null;
+  deviceReady?: boolean;
+  deviceSource?: 'custom' | 'gemini' | null;
 }
 
 export interface VoiceStudioState {
@@ -61,6 +63,7 @@ export interface VoiceStudioState {
   voice: GeminiVoiceName;
   style: string;
   volume: number;
+  storageBackend?: 'supabase' | 'local';
   geminiConfigured: boolean;
   ttsModel: string;
   pcmFormat?: { sampleRate: number; channels: number; bitDepth: number };
@@ -71,6 +74,7 @@ export interface VoiceStudioState {
     geminiReadyCount: number;
     geminiStaleCount: number;
     customReadyCount: number;
+    deviceReadyCount?: number;
   };
   clips: VoiceClipView[];
 }

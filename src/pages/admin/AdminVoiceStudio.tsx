@@ -22,6 +22,7 @@ import { ErrorBanner, LoadingSkeleton } from '../../components/UiStates';
 import { api, ApiError } from '../../lib/api';
 import {
   buildAudioPromptsHeader,
+  convertAudioBlobTo16kMonoWavBlob,
   decodeAudioBlobTo16kHzPcm,
   encodePcmToImaAdpcm,
 } from '../../lib/adpcmEncoder';
@@ -31,7 +32,7 @@ import {
   queueVoicePrompt,
   setWemosAudioVolume,
   stopVoicePlayback,
-  streamClipToWemos,
+  triggerWemosAudioClip,
   triggerWemosBeep,
   type GeminiVoiceName,
   type VoiceClipId,
@@ -55,33 +56,33 @@ const MODE_CARDS: Array<{
   icon: React.ReactNode;
 }> = [
   {
-    id: 'wemos_stream',
-    title: 'Wemos Canlı PCM Akışı (Önerilen)',
-    desc: 'Yüklenen 10 MP3 anlık 16 kHz PCM formatına çevrilip Wemos hoparlörüne (/audio-upload) aktarılır. Sketch boyutu çok küçüktür.',
+    id: 'wemos_local',
+    title: 'ESP32 Doğrudan HTTPS (Önerilen)',
+    desc: 'Kart /api/device/audio/:clip adresinden ham 16 kHz PCM indirip çalar; bağlantı/hata durumunda karttaki audio_prompts.h yedeğini kullanır.',
     icon: <Radio className="w-4 h-4" />,
   },
   {
-    id: 'gemini_cached',
-    title: 'Gemini AI Sesi (Önbellekli)',
-    desc: 'Her cümle ilk söylendiğinde üretilip kaydedilir; tarayıcıda sıfır API çağrısıyla çalar.',
-    icon: <Sparkles className="w-4 h-4" />,
-  },
-  {
     id: 'custom_recorded',
-    title: 'Kendi Sesim (Sırayla Kayıt)',
-    desc: '10 anonsu mikrofonla sırayla kaydet, dinle ve onayla.',
+    title: 'Kendi Sesim / Yüklenen WAV',
+    desc: 'Yüklenen MP3/WAV veya mikrofon kaydı tarayıcıda 16 kHz mono 16-bit WAV formatına dönüştürülür.',
     icon: <Mic className="w-4 h-4" />,
   },
   {
-    id: 'wemos_local',
-    title: 'Wemos Dahili Flash (Eski)',
-    desc: 'audio_prompts.h gömülü eski firmware için (/audio-test).',
+    id: 'gemini_cached',
+    title: 'Gemini AI Sesi (16 kHz WAV)',
+    desc: 'İlk üretimden sonra 16 kHz mono 16-bit WAV olarak dönüştürülür ve kalıcı saklanır.',
+    icon: <Sparkles className="w-4 h-4" />,
+  },
+  {
+    id: 'wemos_stream',
+    title: 'Tarayıcıdan Test Akışı',
+    desc: 'Yalnızca tarayıcıda önizleme veya eski uyumluluk için kullanılır.',
     icon: <Cpu className="w-4 h-4" />,
   },
   {
     id: 'muted',
     title: 'Sessiz Mod',
-    desc: 'Tüm anonsları geçici olarak kapatır.',
+    desc: 'Tarayıcı tarafı anonsları geçici olarak kapatır.',
     icon: <VolumeX className="w-4 h-4" />,
   },
 ];
@@ -309,25 +310,21 @@ export const AdminVoiceStudio: React.FC = () => {
     }
   };
 
-  const handleStreamToWemos = async (clipId: VoiceClipId, source: VoiceClipSource = 'auto') => {
-    if (!state) return;
+  const handleTriggerOnWemos = async (clipId: VoiceClipId) => {
     if (!wemosIp.trim()) {
       setError('Önce Donanım / IP Ayarları sekmesinden Wemos D1 R32 IP adresini kaydedin.');
       return;
     }
     setBusyClip(clipId);
     setError(null);
-    setStatusMsg(`${clipId} 16 kHz mono PCM formatına çevrilip Wemos hoparlörüne gönderiliyor...`);
+    setStatusMsg(`${clipId} komutu Wemos kartına gönderiliyor (kart HTTPS ile /api/device/audio/${clipId} adresinden indirecek)...`);
     try {
-      const res = await streamClipToWemos(wemosIp, clipId, {
-        source,
-        volume: state.volume,
-      });
+      await triggerWemosAudioClip(wemosIp, clipId);
       setStatusMsg(
-        `${clipId} Wemos'ta oynatıldı (${res.source}, ${formatKb(res.bytesSent)}, ~${(res.durationMs / 1000).toFixed(1)} sn${res.cached ? ', önbellek' : ''}).`
+        `${clipId} çalma komutu Wemos'a iletildi. Kart sesi /api/device/audio/${clipId} adresinden HTTPS ile indirip çalacak; hata olursa Seri Monitör'e HTTP kodunu yazıp yedek sesi çalar.`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Wemos PCM ses akışı başarısız oldu.');
+      setError(err instanceof Error ? err.message : 'Wemos ses komutu başarısız oldu.');
     } finally {
       setBusyClip(null);
     }
@@ -432,20 +429,53 @@ export const AdminVoiceStudio: React.FC = () => {
   const handleSaveCustomBlob = async (clipId: VoiceClipId, blob: Blob, advanceWizard = false) => {
     setBusyClip(clipId);
     setError(null);
+    setStatusMsg(`${clipId}: Tarayıcıda Web Audio API ile 16 kHz mono 16-bit WAV formatına dönüştürülüyor...`);
     try {
-      const base64 = await blobToBase64(blob);
-      const res = await api.post<{ ok: boolean; state: VoiceStudioState }>(
+      const converted = await convertAudioBlobTo16kMonoWavBlob(blob);
+      const base64 = await blobToBase64(converted.blob);
+      const res = await api.post<{ ok: boolean; sizeBytes?: number; durationMs?: number; state: VoiceStudioState }>(
         `/api/admin/voice/clips/${clipId}/custom`,
-        { audioBase64: base64, mimeType: blob.type || 'audio/webm' }
+        { audioBase64: base64, mimeType: 'audio/wav' }
       );
       setState(res.state);
       clearPendingRecording();
-      setStatusMsg(`${clipId} ses kaydınız sunucuya kaydedildi.`);
+      setStatusMsg(
+        `${clipId}: 16 kHz mono 16-bit WAV olarak kaydedildi (${formatKb(res.sizeBytes ?? converted.blob.size)}, ~${((res.durationMs ?? converted.durationMs) / 1000).toFixed(1)} sn — ${res.state.storageBackend === 'supabase' ? 'Supabase Storage' : 'Yerel Disk'}).`
+      );
       if (advanceWizard && state && wizardIndex < state.clips.length - 1) {
         setWizardIndex((idx) => idx + 1);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Ses kaydı yüklenemedi.');
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? `Ses dönüştürme/yükleme başarısız: ${err.message}`
+            : 'Ses kaydı yüklenemedi.'
+      );
+    } finally {
+      setBusyClip(null);
+    }
+  };
+
+  const handleImportBundledMp3 = async (clipId: VoiceClipId) => {
+    setBusyClip(clipId);
+    setError(null);
+    setStatusMsg(`${clipId}: Hazır MP3 alınıp 16 kHz mono 16-bit WAV formatına dönüştürülüyor...`);
+    try {
+      const fetched = await fetchClipBlob(clipId, 'bundled');
+      const converted = await convertAudioBlobTo16kMonoWavBlob(fetched.blob);
+      const base64 = await blobToBase64(converted.blob);
+      const res = await api.post<{ ok: boolean; sizeBytes?: number; durationMs?: number; state: VoiceStudioState }>(
+        `/api/admin/voice/clips/${clipId}/custom`,
+        { audioBase64: base64, mimeType: 'audio/wav' }
+      );
+      setState(res.state);
+      setStatusMsg(
+        `${clipId}: Hazır MP3, 16 kHz mono 16-bit WAV olarak dönüştürülüp kaydedildi (${formatKb(res.sizeBytes ?? converted.blob.size)}, ${res.state.storageBackend === 'supabase' ? 'Supabase Storage' : 'Yerel Disk'}).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Hazır MP3 aktarılamadı.');
     } finally {
       setBusyClip(null);
     }
@@ -515,7 +545,10 @@ export const AdminVoiceStudio: React.FC = () => {
         <div>
           <h1 className="font-display text-2xl font-bold text-[#19372A]">Ses Stüdyosu</h1>
           <p className="text-sm text-[#718277] mt-0.5">
-            Yüklenen 10 MP3 anonsunu 16 kHz mono PCM olarak Wemos MAX98357A hoparlörüne canlı aktarın veya Gemini/kendi ses kaydınızı seçin.
+            MP3/WAV yükleyin, mikrofonla kaydedin veya Gemini ile üretin. Tüm sesler 16 kHz mono 16-bit WAV olarak kaydedilir ve ESP32 doğrudan <code>/api/device/audio/:clip</code> üzerinden HTTPS ile indirip çalar (sunucuda ffmpeg gerekmez).
+          </p>
+          <p className="text-xs text-[#178653] font-semibold mt-1">
+            Depolama: {state.storageBackend === 'supabase' ? 'Supabase Storage (voice-clips)' : 'Yerel Disk (Supabase yapılandırılmadı)'} · Cihaz API hazır: {state.summary.deviceReadyCount ?? 0}/{state.summary.totalClips}
           </p>
         </div>
 
@@ -856,44 +889,60 @@ export const AdminVoiceStudio: React.FC = () => {
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-3 text-[#718277]">
-                  <span className={clip.bundledAvailable ? 'text-[#178653] font-semibold' : 'text-[#D95757]'}>
-                    Yüklü MP3: {clip.bundledAvailable ? `Hazır (${formatKb(clip.bundledSizeBytes)})` : 'Bulunamadı'}
-                  </span>
-                  <span className={clip.geminiCached ? (clip.geminiCacheStale ? 'text-[#B47412] font-semibold' : 'text-[#178653] font-semibold') : ''}>
-                    Gemini: {clip.geminiCached ? (clip.geminiCacheStale ? `Güncellenmeli (${formatKb(clip.geminiSizeBytes)})` : `Önbellekte (${formatKb(clip.geminiSizeBytes)})`) : 'Henüz üretilmedi'}
+                  <span className={clip.deviceReady ? 'text-[#178653] font-semibold' : 'text-[#D95757] font-semibold'}>
+                    Cihaz API: {clip.deviceReady ? `Hazır (${clip.deviceSource === 'custom' ? 'Yüklü WAV' : 'Gemini WAV'})` : 'Yok (404)'}
                   </span>
                   <span className={clip.customRecorded ? 'text-[#178653] font-semibold' : ''}>
-                    Kendi Sesim: {clip.customRecorded ? `Hazır (${formatKb(clip.customSizeBytes)})` : 'Yok'}
+                    Yüklü/Kayıt WAV: {clip.customRecorded ? `Hazır (${formatKb(clip.customSizeBytes)})` : 'Yok'}
+                  </span>
+                  <span className={clip.geminiCached ? (clip.geminiCacheStale ? 'text-[#B47412] font-semibold' : 'text-[#178653] font-semibold') : ''}>
+                    Gemini WAV: {clip.geminiCached ? (clip.geminiCacheStale ? `Güncellenmeli (${formatKb(clip.geminiSizeBytes)})` : `Hazır (${formatKb(clip.geminiSizeBytes)})`) : 'Yok'}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DCE7DE] hover:bg-[#F5F8F5] text-[#19372A] font-semibold cursor-pointer">
+                    <Upload className="w-3 h-3" /> MP3/WAV Yükle
+                    <input
+                      type="file"
+                      accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/webm,audio/*"
+                      className="sr-only"
+                      disabled={busyClip === clip.id}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        e.target.value = '';
+                        void handleUploadCustomFile(clip.id, file);
+                      }}
+                    />
+                  </label>
                   {clip.bundledAvailable && (
                     <button
                       type="button"
                       disabled={busyClip === clip.id}
-                      onClick={() => handlePlay(clip.id, 'bundled', true)}
+                      onClick={() => handleImportBundledMp3(clip.id)}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8F5EC] hover:bg-[#DCE7DE] text-[#123E2C] font-semibold"
                     >
-                      <Play className="w-3 h-3" /> MP3 Dinle
+                      <Upload className="w-3 h-3" /> Hazır MP3 Aktar
                     </button>
                   )}
                   <button
                     type="button"
                     disabled={busyClip === clip.id}
-                    onClick={() => handleStreamToWemos(clip.id, 'auto')}
+                    onClick={() => handleTriggerOnWemos(clip.id)}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#178653] hover:bg-[#123E2C] text-white font-semibold"
                   >
-                    <Radio className="w-3 h-3" /> Wemos&apos;ta Çal
+                    <Radio className="w-3 h-3" /> Kartta Çal
                   </button>
-                  <button
-                    type="button"
-                    disabled={busyClip === clip.id}
-                    onClick={() => handlePlay(clip.id, 'gemini', true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DCE7DE] hover:bg-[#F5F8F5] text-[#123E2C] font-semibold"
-                  >
-                    <Play className="w-3 h-3" /> Gemini
-                  </button>
+                  {clip.deviceReady && (
+                    <button
+                      type="button"
+                      disabled={busyClip === clip.id}
+                      onClick={() => handlePlay(clip.id, clip.deviceSource === 'gemini' ? 'gemini' : 'custom', true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#123E2C] text-white font-semibold"
+                    >
+                      <Play className="w-3 h-3" /> Dinle
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busyClip === clip.id || !state.geminiConfigured}
@@ -901,7 +950,7 @@ export const AdminVoiceStudio: React.FC = () => {
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DCE7DE] hover:bg-[#F5F8F5] text-[#19372A] font-semibold disabled:opacity-40"
                   >
                     <RefreshCw className={`w-3 h-3 ${busyClip === clip.id ? 'animate-spin' : ''}`} />
-                    {clip.geminiCached ? 'Yeniden Üret' : 'Üret'}
+                    {clip.geminiCached ? 'Gemini Yenile' : 'Gemini Üret'}
                   </button>
                   {clip.geminiCached && (
                     <button
@@ -909,34 +958,22 @@ export const AdminVoiceStudio: React.FC = () => {
                       disabled={busyClip === clip.id}
                       onClick={() => handleDeleteGemini(clip.id)}
                       className="p-1.5 rounded-lg border border-[#DCE7DE] text-[#718277] hover:text-[#D95757]"
-                      title="Gemini önbelleğini sil"
+                      title="Gemini WAV kaydını sil"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
                   )}
-
                   {clip.customRecorded && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busyClip === clip.id}
-                        onClick={() => handlePlay(clip.id, 'custom')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#123E2C] text-white font-semibold"
-                      >
-                        <Play className="w-3 h-3" /> Kaydım
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyClip === clip.id}
-                        onClick={() => handleDeleteCustom(clip.id)}
-                        className="p-1.5 rounded-lg border border-[#DCE7DE] text-[#718277] hover:text-[#D95757]"
-                        title="Kendi ses kaydını sil"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      disabled={busyClip === clip.id}
+                      onClick={() => handleDeleteCustom(clip.id)}
+                      className="p-1.5 rounded-lg border border-[#DCE7DE] text-[#718277] hover:text-[#D95757]"
+                      title="Yüklü/kayıtlı WAV dosyasını sil"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                   )}
-
                   <button
                     type="button"
                     onClick={() => {

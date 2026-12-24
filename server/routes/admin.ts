@@ -720,10 +720,10 @@ adminRouter.post('/scans/complete', async (req, res) => {
   }
 });
 
-// Voice Studio (Gemini TTS cached + custom sequential recordings + Wemos local audio)
-adminRouter.get('/voice/state', (_req, res) => {
+// Voice Studio (16 kHz mono 16-bit WAV uploads + Gemini TTS converted + Supabase Storage)
+adminRouter.get('/voice/state', async (_req, res) => {
   try {
-    res.json(getVoiceStudioState());
+    res.json(await getVoiceStudioState());
   } catch (err) {
     res.status(500).json({
       error: 'VOICE_STATE_ERROR',
@@ -732,7 +732,7 @@ adminRouter.get('/voice/state', (_req, res) => {
   }
 });
 
-adminRouter.patch('/voice/config', (req, res) => {
+adminRouter.patch('/voice/config', async (req, res) => {
   const schema = z.object({
     mode: z.enum(['wemos_stream', 'gemini_cached', 'custom_recorded', 'wemos_local', 'muted']).optional(),
     voice: z.enum(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']).optional(),
@@ -751,18 +751,32 @@ adminRouter.patch('/voice/config', (req, res) => {
       )
     : undefined;
 
-  const state = updateVoiceConfig({
-    mode: parsed.data.mode,
-    voice: parsed.data.voice,
-    style: parsed.data.style,
-    volume: parsed.data.volume,
-    texts: cleanTexts,
-  });
-  res.json(state);
+  try {
+    const state = await updateVoiceConfig({
+      mode: parsed.data.mode,
+      voice: parsed.data.voice,
+      style: parsed.data.style,
+      volume: parsed.data.volume,
+      texts: cleanTexts,
+    });
+    res.json(state);
+  } catch (err) {
+    res.status(502).json({
+      error: 'VOICE_CONFIG_SAVE_FAILED',
+      message: err instanceof Error ? err.message : 'Ses yapılandırması kaydedilemedi.',
+    });
+  }
 });
 
-adminRouter.post('/voice/reset-texts', (_req, res) => {
-  res.json(resetVoiceTextsToDefault());
+adminRouter.post('/voice/reset-texts', async (_req, res) => {
+  try {
+    res.json(await resetVoiceTextsToDefault());
+  } catch (err) {
+    res.status(502).json({
+      error: 'VOICE_RESET_FAILED',
+      message: err instanceof Error ? err.message : 'Varsayılan metinler geri yüklenemedi.',
+    });
+  }
 });
 
 adminRouter.post('/voice/clips/:clip/generate', async (req, res) => {
@@ -777,54 +791,81 @@ adminRouter.post('/voice/clips/:clip/generate', async (req, res) => {
     res.status(result.statusCode).json({ error: result.errorCode, message: result.message });
     return;
   }
-  res.json({
-    ok: true,
-    clipId,
-    cached: result.cached,
-    sizeBytes: result.sizeBytes,
-    state: getVoiceStudioState(),
-  });
+  try {
+    res.json({
+      ok: true,
+      clipId,
+      cached: result.cached,
+      sizeBytes: result.sizeBytes,
+      state: await getVoiceStudioState(),
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: 'VOICE_STATE_ERROR',
+      message: err instanceof Error ? err.message : 'Ses durumu güncellenemedi.',
+    });
+  }
 });
 
-adminRouter.post('/voice/clips/:clip/custom', (req, res) => {
+adminRouter.post('/voice/clips/:clip/custom', async (req, res) => {
   const clipId = req.params.clip;
   if (!isValidVoiceClipId(clipId)) {
     res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
     return;
   }
   const schema = z.object({
-    audioBase64: z.string().min(64).max(5_800_000),
+    audioBase64: z.string().min(64).max(7_000_000),
     mimeType: z.string().min(4).max(120),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Geçerli bir ses kaydı gönderin.' });
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Geçerli bir 16 kHz mono 16-bit WAV dosyası gönderin.' });
     return;
   }
-  const result = saveCustomClipAudio(clipId, parsed.data.audioBase64, parsed.data.mimeType);
+  const result = await saveCustomClipAudio(clipId, parsed.data.audioBase64, parsed.data.mimeType);
   if (!result.ok) {
     res.status(result.statusCode).json({ error: result.errorCode, message: result.message });
     return;
   }
-  res.json({ ok: true, clipId, state: result.state });
+  res.json({
+    ok: true,
+    clipId,
+    durationMs: result.durationMs,
+    sizeBytes: result.sizeBytes,
+    state: result.state,
+  });
 });
 
-adminRouter.delete('/voice/clips/:clip/custom', (req, res) => {
+adminRouter.delete('/voice/clips/:clip/custom', async (req, res) => {
   const clipId = req.params.clip;
   if (!isValidVoiceClipId(clipId)) {
     res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
     return;
   }
-  res.json({ ok: true, state: deleteCustomClipAudio(clipId) });
+  try {
+    res.json({ ok: true, state: await deleteCustomClipAudio(clipId) });
+  } catch (err) {
+    res.status(502).json({
+      error: 'VOICE_DELETE_FAILED',
+      message: err instanceof Error ? err.message : 'Özel ses kaydı silinemedi.',
+    });
+  }
 });
 
-adminRouter.delete('/voice/clips/:clip/gemini', (req, res) => {
+adminRouter.delete('/voice/clips/:clip/gemini', async (req, res) => {
   const clipId = req.params.clip;
   if (!isValidVoiceClipId(clipId)) {
     res.status(400).json({ error: 'INVALID_CLIP', message: 'Geçersiz anons kimliği.' });
     return;
   }
-  res.json({ ok: true, state: deleteGeminiClipCache(clipId) });
+  try {
+    res.json({ ok: true, state: await deleteGeminiClipCache(clipId) });
+  } catch (err) {
+    res.status(502).json({
+      error: 'VOICE_DELETE_FAILED',
+      message: err instanceof Error ? err.message : 'Gemini önbelleği silinemedi.',
+    });
+  }
 });
 
 adminRouter.get('/voice/clips/:clip/audio', async (req, res) => {

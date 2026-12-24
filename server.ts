@@ -5,6 +5,7 @@ import express from 'express';
 import { env, getSupabaseConfigStatus } from './server/config/env';
 import { adminRouter } from './server/routes/admin';
 import { authRouter } from './server/routes/auth';
+import { deviceAudioRouter } from './server/routes/deviceAudio';
 import { studentRouter } from './server/routes/student';
 import { getProductionConfigError, getStorageMode, getStore } from './server/services/db';
 
@@ -39,7 +40,7 @@ async function startServer() {
     getStore();
   }
 
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '8mb' }));
   app.use(cookieParser());
 
   // Health endpoint (no secrets or PII)
@@ -75,6 +76,7 @@ async function startServer() {
     });
   });
 
+  app.use('/api/device', deviceAudioRouter);
   app.use('/api', authRouter);
   app.use('/api/student', studentRouter);
   app.use('/api/admin', adminRouter);

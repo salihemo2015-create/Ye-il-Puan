@@ -480,14 +480,9 @@ export const AdminOverviewMachine: React.FC<{ onNavigate: (tab: string) => void 
           }
           prevWemosStateRef.current = st.state;
 
-          if (lastSeenAudioSeqRef.current === null) {
-            lastSeenAudioSeqRef.current = st.audioRequestSeq;
-          } else if (st.audioRequestSeq > 0 && st.audioRequestSeq !== lastSeenAudioSeqRef.current) {
-            lastSeenAudioSeqRef.current = st.audioRequestSeq;
-            if (st.audioRequestClip && isVoiceClipId(st.audioRequestClip)) {
-              void triggerVoiceEventForMachine(st.audioRequestClip, config.wemos_ip);
-            }
-          }
+          // Kart sesleri artık doğrudan HTTPS üzerinden /api/device/audio/:clip adresinden indirip çalar;
+          // tarayıcıdan tekrar push yapılmaz.
+          lastSeenAudioSeqRef.current = st.audioRequestSeq;
 
           if (st.state === 'waiting' && st.scanId && !processedScansRef.current.has(st.scanId)) {
             busyRef.current = true;
