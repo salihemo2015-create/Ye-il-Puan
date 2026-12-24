@@ -55,7 +55,7 @@
  *  - GET  /audio-test?clip=<ad>               : 10 Turkce ses klibinden birini cal
  *  - POST /audio-config?volume=<0..100>       : Anlik ses seviyesini degistir
  *  - POST /audio-stop                         : Kuyrugu temizle, aktif sesi durdur
- *  - POST /audio-beep?freq=<Hz>&ms=<sure>     : Sentetik sinus ton testi (I2S test)
+ *  - GET/POST /audio-beep?freq=1000&ms=1000   : 1 kHz / 1 sn dusuk ses sinus testi
  *  - POST /authorize?scan=...&material=...    : Dogrulanmis tarama -> servo ac
  *  - POST /reject?scan=...&reason=...         : Tarama reddi -> LCD + sesli uyari
  *  - POST /servo-test?material=pet|glass|metal: Bagimsiz PWM servo testi
@@ -96,14 +96,30 @@
 
 #include "audio_prompts.h"
 
-// Arduino-ESP32 3.x yeni ESP_I2S API'sini, 2.x eski driver/i2s.h surucusunu kullanir.
+// Arduino-ESP32 3.x icin native driver/i2s_std.h (acik DMA tamponu + auto_clear),
+// yoksa ESP_I2S.h fallback; Arduino-ESP32 2.x icin driver/i2s.h kullanilir.
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
-  #define YESIL_USE_ESP_I2S_V3 1
-  #include <ESP_I2S.h>
-  I2SClass audioI2S;
+  #if __has_include(<driver/i2s_std.h>)
+    #define YESIL_I2S_BACKEND 3
+    #include <driver/i2s_std.h>
+    #include <driver/gpio.h>
+    static i2s_chan_handle_t audioTxHandle = nullptr;
+  #else
+    #define YESIL_I2S_BACKEND 2
+    #include <ESP_I2S.h>
+    I2SClass audioI2S;
+  #endif
 #else
-  #define YESIL_USE_ESP_I2S_V3 0
+  #define YESIL_I2S_BACKEND 1
   #include <driver/i2s.h>
+#endif
+
+#if YESIL_I2S_BACKEND == 3
+  static const char* I2S_API_NAME = "driver_i2s_std_3x";
+#elif YESIL_I2S_BACKEND == 2
+  static const char* I2S_API_NAME = "ESP_I2S_3x";
+#else
+  static const char* I2S_API_NAME = "driver_i2s_2x";
 #endif
 
 #ifdef ESP_ARDUINO_VERSION_STR
@@ -112,7 +128,7 @@
   static const char* ARDUINO_CORE_STR = "bilinmiyor";
 #endif
 
-static const char* FIRMWARE_VERSION = "2.2.0-sesli-detayli";
+static const char* FIRMWARE_VERSION = "2.3.0-sesli-i2s-fix";
 
 // ============================================================
 // 1) WIFI AYARLARI - KENDI 2.4 GHz AG BILGILERINIZI GIRIN
@@ -140,14 +156,21 @@ static const uint8_t I2S_BCLK_PIN  = 25;
 static const uint8_t I2S_LRC_PIN   = 26;
 static const uint8_t I2S_DOUT_PIN  = 16;
 
-// Ses yapilandirmasi
-static const uint32_t AUDIO_SAMPLE_RATE    = 16000;
-static const uint8_t  AUDIO_DEFAULT_VOLUME = 68;   // Baslangic ses seviyesi (0-100)
-static const size_t   AUDIO_BLOCK_SAMPLES  = 256;
-static const size_t   AUDIO_SILENCE_BLOCKS = 2;    // Klip sonu DMA temizleme (~32 ms)
-static const size_t   AUDIO_FADE_SAMPLES   = 64;   // Yumusak fade-in/fade-out (~4 ms)
-static const uint32_t AUDIO_TASK_STACK     = 6144;
-static const uint8_t  AUDIO_QUEUE_LENGTH   = 8;
+// Ses yapilandirmasi (16 kHz mono 4-bit IMA-ADPCM -> cift slot 16-bit I2S)
+static const uint32_t AUDIO_SAMPLE_RATE      = 16000;
+static const uint8_t  AUDIO_DEFAULT_VOLUME   = 42;    // Guvenli temiz baslangic seviyesi (%40-45; MAX98357A varsayilan +9 dB)
+static const uint8_t  AUDIO_BEEP_MAX_VOL     = 30;    // Sinus test tonu icin ust guvenli seviye
+static const size_t   AUDIO_BLOCK_SAMPLES    = 256;   // DMA frame sayisiyla 1:1 eslesir (16 ms/blok)
+static const uint32_t AUDIO_DMA_BUF_COUNT    = 10;    // 10 x 256 = 2560 stereo frame (~160 ms tampon)
+static const uint32_t AUDIO_DMA_BUF_LEN      = 256;   // 256 * 4 byte = 1024 byte/tanimlayici (max 4092 alti)
+static const size_t   AUDIO_PREROLL_BLOCKS   = 1;     // Klip basi uyandirma sessizligi (~16 ms)
+static const size_t   AUDIO_SILENCE_BLOCKS   = 4;     // Klip sonu / anonslar arasi kontrollu sessizlik (~64 ms)
+static const size_t   AUDIO_FADE_SAMPLES     = 128;   // Yumusak fade-in/fade-out (8.0 ms @ 16 kHz)
+static const uint32_t AUDIO_WRITE_TIMEOUT_MS = 500;   // I2S write maksimum bekleme suresi
+static const uint32_t AUDIO_TASK_STACK       = 6144;
+static const uint8_t  AUDIO_QUEUE_LENGTH     = 8;
+static const BaseType_t AUDIO_TASK_CORE      = 1;     // Core 1: Core 0 Wi-Fi/lwIP/RF kesmelerinden izole
+static const UBaseType_t AUDIO_TASK_PRIORITY = 3;     // loop() (prio 1) ustunde gercek zamanli DMA besleme
 
 static const uint8_t SERVO_PET_PIN   = 13;
 static const uint8_t SERVO_GLASS_PIN = 17;
@@ -261,17 +284,23 @@ struct AudioCommand {
   uint8_t promptId;
   uint16_t freqHz;
   uint16_t durationMs;
+  uint8_t volumeOverride; // 0xFF ise genel audioVolumePercent kullanilir
 };
 
 bool audioReady = false;
 QueueHandle_t audioQueue = nullptr;
 TaskHandle_t audioTaskHandle = nullptr;
+SemaphoreHandle_t audioMutex = nullptr;
 volatile uint8_t audioVolumePercent = AUDIO_DEFAULT_VOLUME;
 volatile bool audioAbortRequested = false;
 volatile bool audioPlaying = false;
 volatile uint32_t audioClipsPlayed = 0;
 volatile uint32_t audioWriteErrors = 0;
+volatile uint32_t audioPartialWrites = 0;
 volatile int16_t lastAudioClipIndex = -1;
+volatile int16_t activeAudioClipIndex = -1; // -1: bos, -2: sinus ton, 0..PROMPT_COUNT-1: klip
+volatile uint16_t lastClipPeak = 0;
+volatile uint16_t lastClipClamped = 0;
 
 // Klip isim tablosu (AudioPromptId sirasiyla birebir ayni)
 static const char* const PROMPT_NAMES[PROMPT_COUNT] = {
@@ -339,6 +368,7 @@ const char* resetReasonText(esp_reset_reason_t reason) {
 }
 
 const char* clipNameByIndex(int idx) {
+  if (idx == -2) return "tone";
   if (idx >= 0 && idx < (int)PROMPT_COUNT) return PROMPT_NAMES[idx];
   return "";
 }
@@ -484,10 +514,10 @@ static const int16_t IMA_STEP_TABLE[89] = {
 };
 static const int8_t IMA_INDEX_TABLE[8] = {-1,-1,-1,-1,2,4,6,8};
 
-// audioPlaybackTask tarafindan paylasilan tek statik DMA tamponu (yigin dostu)
+// audioPlaybackTask tarafindan paylasilan tek statik DMA tamponu (yigin dostu + mutex korumali)
 static int16_t gAudioStereoBuffer[AUDIO_BLOCK_SAMPLES * 2];
 
-int16_t decodeImaNibble(uint8_t code, int16_t& predictor, int& stepIndex) {
+int16_t decodeImaNibble(uint8_t code, int16_t& predictor, int& stepIndex, uint16_t* clampCounter) {
   const int safeIndex = constrain(stepIndex, 0, 88);
   const int step = IMA_STEP_TABLE[safeIndex];
   int diff = step >> 3;
@@ -500,8 +530,13 @@ int16_t decodeImaNibble(uint8_t code, int16_t& predictor, int& stepIndex) {
   if (code & 8) nextPredictor -= diff;
   else nextPredictor += diff;
 
-  if (nextPredictor > 32767) nextPredictor = 32767;
-  else if (nextPredictor < -32768) nextPredictor = -32768;
+  if (nextPredictor > 32767) {
+    nextPredictor = 32767;
+    if (clampCounter) (*clampCounter)++;
+  } else if (nextPredictor < -32768) {
+    nextPredictor = -32768;
+    if (clampCounter) (*clampCounter)++;
+  }
   predictor = (int16_t)nextPredictor;
 
   stepIndex = constrain(safeIndex + IMA_INDEX_TABLE[code & 0x07], 0, 88);
@@ -509,14 +544,47 @@ int16_t decodeImaNibble(uint8_t code, int16_t& predictor, int& stepIndex) {
 }
 
 bool writeI2SAudio(int16_t* stereoSamples, size_t sampleCount) {
-  // Non-const pointer hem ESP_I2S write(uint8_t*, size_t) hem write(const uint8_t*, size_t) ile uyumludur.
+  if (!audioReady || stereoSamples == nullptr || sampleCount == 0) return false;
+  // Non-const pointer hem ESP_I2S hem IDF suruculeriyle uyumludur.
   uint8_t* bytes = reinterpret_cast<uint8_t*>(stereoSamples);
   const size_t totalBytes = sampleCount * 2 * sizeof(int16_t);
+  // 16-bit stereo hizalama garantisi (4 byte kati)
   size_t offset = 0;
   uint8_t zeroWriteRetries = 0;
 
   while (offset < totalBytes) {
-#if YESIL_USE_ESP_I2S_V3
+#if YESIL_I2S_BACKEND == 3
+    if (audioTxHandle == nullptr) {
+      audioWriteErrors++;
+      return false;
+    }
+    size_t written = 0;
+    const esp_err_t result = i2s_channel_write(
+      audioTxHandle,
+      bytes + offset,
+      totalBytes - offset,
+      &written,
+      pdMS_TO_TICKS(AUDIO_WRITE_TIMEOUT_MS)
+    );
+    if (result != ESP_OK) {
+      audioWriteErrors++;
+      return false;
+    }
+    if (written == 0) {
+      zeroWriteRetries++;
+      if (zeroWriteRetries > 10) {
+        audioWriteErrors++;
+        return false;
+      }
+      vTaskDelay(pdMS_TO_TICKS(2));
+      continue;
+    }
+    if (written < (totalBytes - offset)) {
+      audioPartialWrites++;
+    }
+    zeroWriteRetries = 0;
+    offset += written;
+#elif YESIL_I2S_BACKEND == 2
     const size_t written = audioI2S.write(bytes + offset, totalBytes - offset);
     if (written == 0) {
       zeroWriteRetries++;
@@ -527,6 +595,9 @@ bool writeI2SAudio(int16_t* stereoSamples, size_t sampleCount) {
       vTaskDelay(pdMS_TO_TICKS(2));
       continue;
     }
+    if (written < (totalBytes - offset)) {
+      audioPartialWrites++;
+    }
     zeroWriteRetries = 0;
     offset += written;
 #else
@@ -536,7 +607,7 @@ bool writeI2SAudio(int16_t* stereoSamples, size_t sampleCount) {
       bytes + offset,
       totalBytes - offset,
       &written,
-      portMAX_DELAY
+      pdMS_TO_TICKS(AUDIO_WRITE_TIMEOUT_MS)
     );
     if (result != ESP_OK) {
       audioWriteErrors++;
@@ -544,12 +615,15 @@ bool writeI2SAudio(int16_t* stereoSamples, size_t sampleCount) {
     }
     if (written == 0) {
       zeroWriteRetries++;
-      if (zeroWriteRetries > 20) {
+      if (zeroWriteRetries > 10) {
         audioWriteErrors++;
         return false;
       }
       vTaskDelay(pdMS_TO_TICKS(2));
       continue;
+    }
+    if (written < (totalBytes - offset)) {
+      audioPartialWrites++;
     }
     zeroWriteRetries = 0;
     offset += written;
@@ -558,9 +632,9 @@ bool writeI2SAudio(int16_t* stereoSamples, size_t sampleCount) {
   return true;
 }
 
-void flushAudioSilence() {
+void writeSilenceBlocks(size_t blockCount) {
   memset(gAudioStereoBuffer, 0, sizeof(gAudioStereoBuffer));
-  for (size_t i = 0; i < AUDIO_SILENCE_BLOCKS; ++i) {
+  for (size_t i = 0; i < blockCount; ++i) {
     if (!writeI2SAudio(gAudioStereoBuffer, AUDIO_BLOCK_SAMPLES)) {
       break;
     }
@@ -571,15 +645,22 @@ void playAudioPromptNow(uint8_t promptId) {
   if (!audioReady || promptId >= PROMPT_COUNT) return;
 
   const AudioPromptClip& clip = AUDIO_PROMPTS[promptId];
-  if (clip.data == nullptr || clip.sampleCount == 0) return;
+  if (clip.data == nullptr || clip.sampleCount == 0 || clip.packedBytes == 0) return;
 
   int16_t predictor = clip.initialPredictor;
   int stepIndex = constrain((int)clip.initialIndex, 0, 88);
   uint32_t samplePosition = 0;
+  uint16_t peakAbs = 0;
+  uint16_t clampedCount = 0;
+  const uint32_t lastIdx = clip.sampleCount - 1;
 
   audioAbortRequested = false;
   audioPlaying = true;
+  activeAudioClipIndex = (int16_t)promptId;
   lastAudioClipIndex = (int16_t)promptId;
+
+  // MAX98357A uyanis citirtisini onlemek icin klip oncesi kisa sessizlik (~16 ms)
+  writeSilenceBlocks(AUDIO_PREROLL_BLOCKS);
 
   while (samplePosition < clip.sampleCount && !audioAbortRequested) {
     const uint32_t remaining = clip.sampleCount - samplePosition;
@@ -587,7 +668,7 @@ void playAudioPromptNow(uint8_t promptId) {
       ? (size_t)remaining
       : AUDIO_BLOCK_SAMPLES;
 
-    const int32_t vol = (int32_t)audioVolumePercent;
+    const int32_t vol = constrain((int32_t)audioVolumePercent, 0, 100);
     size_t generated = 0;
     bool hitDataEnd = false;
 
@@ -603,20 +684,27 @@ void playAudioPromptNow(uint8_t promptId) {
           break;
         }
         const uint8_t packed = pgm_read_byte(clip.data + byteIndex);
+        // audio_prompts.h: dusuk nibble ilk, yuksek nibble ikinci (Python DSP analiziyle dogrulandi).
         const uint8_t code = (nibblePosition & 1) ? (packed >> 4) : (packed & 0x0F);
-        sample = decodeImaNibble(code, predictor, stepIndex);
+        sample = decodeImaNibble(code, predictor, stepIndex, &clampedCount);
       }
 
-      // Baslangic/bitis citirtilarini onlemek icin yumusak 4 ms lineer fade-in/fade-out
+      const int32_t absSample = (sample < 0) ? -((int32_t)sample) : (int32_t)sample;
+      if (absSample > (int32_t)peakAbs) {
+        peakAbs = (absSample > 32767) ? 32767 : (uint16_t)absSample;
+      }
+
+      // Baslangic/bitis citirtilarini onlemek icin 8 ms yumusak lineer fade-in/fade-out
       int32_t env = 256;
       if (samplePosition < AUDIO_FADE_SAMPLES) {
         env = ((int32_t)samplePosition * 256) / (int32_t)AUDIO_FADE_SAMPLES;
-      } else if (clip.sampleCount - samplePosition < AUDIO_FADE_SAMPLES) {
-        env = ((int32_t)(clip.sampleCount - samplePosition) * 256) / (int32_t)AUDIO_FADE_SAMPLES;
+      } else if ((lastIdx - samplePosition) < AUDIO_FADE_SAMPLES) {
+        env = ((int32_t)(lastIdx - samplePosition) * 256) / (int32_t)AUDIO_FADE_SAMPLES;
       }
 
-      int32_t scaled = ((int32_t)sample * vol) / 100;
-      scaled = (scaled * env) >> 8;
+      // Tek bolme islemiyle yuksek hassasiyetli olcekleme (cift yuvarlama gurultusunu onler)
+      // 32768 * 100 * 256 = 838,860,800 < INT32_MAX (tasma olmaz).
+      const int32_t scaled = ((int32_t)sample * vol * env) / 25600;
       const int16_t outputSample = (int16_t)constrain(scaled, -32768, 32767);
       // MAX98357A varsayilan mono-mix modunda; iki I2S kanalina ayni ornek yazilir.
       gAudioStereoBuffer[i * 2] = outputSample;
@@ -627,8 +715,7 @@ void playAudioPromptNow(uint8_t promptId) {
 
     if (generated > 0 && !writeI2SAudio(gAudioStereoBuffer, generated)) {
       Serial.println("[AUDIO] I2S veri yazma hatasi.");
-      audioPlaying = false;
-      return;
+      break;
     }
 
     if (hitDataEnd) {
@@ -636,42 +723,53 @@ void playAudioPromptNow(uint8_t promptId) {
     }
   }
 
-  flushAudioSilence();
+  // Klip sonu DMA temizligi + anonslar arasi kontrollu sessizlik (~64 ms)
+  writeSilenceBlocks(AUDIO_SILENCE_BLOCKS);
+  lastClipPeak = peakAbs;
+  lastClipClamped = clampedCount;
+  activeAudioClipIndex = -1;
   audioPlaying = false;
-  if (!audioAbortRequested) {
+  if (!audioAbortRequested && samplePosition >= clip.sampleCount) {
     audioClipsPlayed++;
   }
 }
 
-void playSineToneNow(uint16_t freqHz, uint16_t durationMs) {
+void playSineToneNow(uint16_t freqHz, uint16_t durationMs, uint8_t volumeOverride) {
   if (!audioReady) return;
   const uint32_t safeFreq = constrain((int)freqHz, 120, 4000);
-  const uint32_t safeMs = constrain((int)durationMs, 40, 2000);
+  const uint32_t safeMs = constrain((int)durationMs, 40, 3000);
   const uint32_t totalSamples = (AUDIO_SAMPLE_RATE * safeMs) / 1000UL;
+  const uint32_t lastIdx = (totalSamples > 0) ? (totalSamples - 1) : 0;
   const float phaseStep = (2.0f * PI * (float)safeFreq) / (float)AUDIO_SAMPLE_RATE;
+  const int32_t baseVol = (volumeOverride <= 100)
+    ? (int32_t)volumeOverride
+    : min((int32_t)audioVolumePercent, (int32_t)AUDIO_BEEP_MAX_VOL);
   float phase = 0.0f;
   uint32_t produced = 0;
 
   audioAbortRequested = false;
   audioPlaying = true;
+  activeAudioClipIndex = -2;
+  lastAudioClipIndex = -2;
+
+  writeSilenceBlocks(AUDIO_PREROLL_BLOCKS);
 
   while (produced < totalSamples && !audioAbortRequested) {
     const uint32_t remaining = totalSamples - produced;
     const size_t thisBlock = (remaining < (uint32_t)AUDIO_BLOCK_SAMPLES)
       ? (size_t)remaining
       : AUDIO_BLOCK_SAMPLES;
-    const int32_t vol = (int32_t)audioVolumePercent;
 
     for (size_t i = 0; i < thisBlock; ++i) {
       int32_t env = 256;
       if (produced < AUDIO_FADE_SAMPLES) {
         env = ((int32_t)produced * 256) / (int32_t)AUDIO_FADE_SAMPLES;
-      } else if (totalSamples - produced < AUDIO_FADE_SAMPLES) {
-        env = ((int32_t)(totalSamples - produced) * 256) / (int32_t)AUDIO_FADE_SAMPLES;
+      } else if ((lastIdx - produced) < AUDIO_FADE_SAMPLES) {
+        env = ((int32_t)(lastIdx - produced) * 256) / (int32_t)AUDIO_FADE_SAMPLES;
       }
-      const int32_t raw = (int32_t)(sinf(phase) * 20000.0f);
-      int32_t scaled = (raw * vol) / 100;
-      scaled = (scaled * env) >> 8;
+      // Temiz headroom: sinus genligi 16000 (~-6.2 dBFS), dusuk/temiz test seviyesi
+      const int32_t raw = (int32_t)(sinf(phase) * 16000.0f);
+      const int32_t scaled = (raw * baseVol * env) / 25600;
       const int16_t out = (int16_t)constrain(scaled, -32768, 32767);
       gAudioStereoBuffer[i * 2] = out;
       gAudioStereoBuffer[i * 2 + 1] = out;
@@ -685,7 +783,8 @@ void playSineToneNow(uint16_t freqHz, uint16_t durationMs) {
     }
   }
 
-  flushAudioSilence();
+  writeSilenceBlocks(AUDIO_SILENCE_BLOCKS);
+  activeAudioClipIndex = -1;
   audioPlaying = false;
 }
 
@@ -694,10 +793,16 @@ void audioPlaybackTask(void* parameter) {
   AudioCommand cmd;
   for (;;) {
     if (xQueueReceive(audioQueue, &cmd, portMAX_DELAY) == pdTRUE) {
-      if (cmd.kind == AUDIO_CMD_CLIP) {
-        playAudioPromptNow(cmd.promptId);
-      } else if (cmd.kind == AUDIO_CMD_TONE) {
-        playSineToneNow(cmd.freqHz, cmd.durationMs);
+      // Mutex sayesinde I2S ve paylasimli tampona eszamanli erisim imkansizdir.
+      if (audioMutex == nullptr || xSemaphoreTake(audioMutex, portMAX_DELAY) == pdTRUE) {
+        if (cmd.kind == AUDIO_CMD_CLIP) {
+          playAudioPromptNow(cmd.promptId);
+        } else if (cmd.kind == AUDIO_CMD_TONE) {
+          playSineToneNow(cmd.freqHz, cmd.durationMs, cmd.volumeOverride);
+        }
+        if (audioMutex != nullptr) {
+          xSemaphoreGive(audioMutex);
+        }
       }
     }
   }
@@ -711,17 +816,19 @@ void queueAudio(AudioPromptId promptId) {
   AudioCommand cmd = {};
   cmd.kind = AUDIO_CMD_CLIP;
   cmd.promptId = (uint8_t)promptId;
+  cmd.volumeOverride = 0xFF;
   if (xQueueSend(audioQueue, &cmd, 0) != pdTRUE) {
     Serial.println("[AUDIO] Ses kuyrugu dolu; mesaj atlandi.");
   }
 }
 
-void queueTone(uint16_t freqHz, uint16_t durationMs) {
+void queueTone(uint16_t freqHz, uint16_t durationMs, uint8_t volumeOverride = 0xFF) {
   if (!audioReady || audioQueue == nullptr) return;
   AudioCommand cmd = {};
   cmd.kind = AUDIO_CMD_TONE;
   cmd.freqHz = freqHz;
   cmd.durationMs = durationMs;
+  cmd.volumeOverride = volumeOverride;
   if (xQueueSend(audioQueue, &cmd, 0) != pdTRUE) {
     Serial.println("[AUDIO] Ses kuyrugu dolu; ton atlandi.");
   }
@@ -777,9 +884,40 @@ void printAudioClipInventory() {
 
 void setupAudio() {
   Serial.println("[AUDIO] MAX98357A I2S baslatiliyor...");
+  Serial.printf("[AUDIO] Surucu modu: %s\n", I2S_API_NAME);
 
-#if YESIL_USE_ESP_I2S_V3
-  Serial.println("[AUDIO] Surucu modu: Arduino-ESP32 3.x (ESP_I2S)");
+#if YESIL_I2S_BACKEND == 3
+  i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+  chan_cfg.dma_desc_num = AUDIO_DMA_BUF_COUNT;
+  chan_cfg.dma_frame_num = AUDIO_DMA_BUF_LEN;
+  chan_cfg.auto_clear = true; // Tampon bosalirsa eski sesi tekrarlamak yerine sifir (sessizlik) gonder
+
+  if (i2s_new_channel(&chan_cfg, &audioTxHandle, nullptr) == ESP_OK) {
+    i2s_std_config_t std_cfg = {};
+    std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE);
+    std_cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    std_cfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+    std_cfg.gpio_cfg.bclk = (gpio_num_t)I2S_BCLK_PIN;
+    std_cfg.gpio_cfg.ws   = (gpio_num_t)I2S_LRC_PIN;
+    std_cfg.gpio_cfg.dout = (gpio_num_t)I2S_DOUT_PIN;
+    std_cfg.gpio_cfg.din  = I2S_GPIO_UNUSED;
+    std_cfg.gpio_cfg.invert_flags.mclk_inv = false;
+    std_cfg.gpio_cfg.invert_flags.bclk_inv = false;
+    std_cfg.gpio_cfg.invert_flags.ws_inv   = false;
+
+    if (i2s_channel_init_std_mode(audioTxHandle, &std_cfg) == ESP_OK &&
+        i2s_channel_enable(audioTxHandle) == ESP_OK) {
+      audioReady = true;
+    } else {
+      audioReady = false;
+      i2s_del_channel(audioTxHandle);
+      audioTxHandle = nullptr;
+    }
+  } else {
+    audioReady = false;
+    audioTxHandle = nullptr;
+  }
+#elif YESIL_I2S_BACKEND == 2
   audioI2S.setPins(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN);
   audioReady = audioI2S.begin(
     I2S_MODE_STD,
@@ -789,7 +927,6 @@ void setupAudio() {
     I2S_STD_SLOT_BOTH
   );
 #else
-  Serial.println("[AUDIO] Surucu modu: Arduino-ESP32 2.x (driver/i2s.h)");
   i2s_config_t config = {};
   config.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
   config.sample_rate = AUDIO_SAMPLE_RATE;
@@ -801,8 +938,8 @@ void setupAudio() {
     config.communication_format = (i2s_comm_format_t)(I2S_COMM_FORMAT_I2S | I2S_COMM_FORMAT_I2S_MSB);
   #endif
   config.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
-  config.dma_buf_count = 8;
-  config.dma_buf_len = 256;
+  config.dma_buf_count = AUDIO_DMA_BUF_COUNT;
+  config.dma_buf_len = AUDIO_DMA_BUF_LEN;
   config.use_apll = false;
   config.tx_desc_auto_clear = true;
   config.fixed_mclk = 0;
@@ -833,9 +970,21 @@ void setupAudio() {
     return;
   }
 
+  // Baslangic DMA tamponunu temiz sessizlikle doldur (acilis tik sesini onler)
+  writeSilenceBlocks(2);
+
+  audioMutex = xSemaphoreCreateMutex();
+  if (audioMutex == nullptr) {
+    audioReady = false;
+    Serial.println("[AUDIO] HATA: Ses mutex icin bellek ayrilamadi.");
+    return;
+  }
+
   audioQueue = xQueueCreate(AUDIO_QUEUE_LENGTH, sizeof(AudioCommand));
   if (audioQueue == nullptr) {
     audioReady = false;
+    vSemaphoreDelete(audioMutex);
+    audioMutex = nullptr;
     Serial.println("[AUDIO] HATA: Ses kuyrugu icin bellek ayrilamadi.");
     return;
   }
@@ -845,21 +994,26 @@ void setupAudio() {
     "audioPlayback",
     AUDIO_TASK_STACK,
     nullptr,
-    1,
+    AUDIO_TASK_PRIORITY,
     &audioTaskHandle,
-    0
+    AUDIO_TASK_CORE
   );
   if (taskResult != pdPASS) {
     audioReady = false;
     vQueueDelete(audioQueue);
     audioQueue = nullptr;
+    vSemaphoreDelete(audioMutex);
+    audioMutex = nullptr;
     Serial.println("[AUDIO] HATA: Ses gorevi baslatilamadi.");
     return;
   }
 
-  Serial.printf("[AUDIO] MAX98357A hazir | BCLK=%u LRC=%u DIN=%u | %lu Hz | Ses=%%%u\n",
+  Serial.printf("[AUDIO] MAX98357A hazir | BCLK=%u LRC=%u DIN=%u | %lu Hz | Ses=%%%u | DMA=%lux%lu (%lu ms) | Core=%d Prio=%u\n",
                 I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN,
-                (unsigned long)AUDIO_SAMPLE_RATE, (unsigned)audioVolumePercent);
+                (unsigned long)AUDIO_SAMPLE_RATE, (unsigned)audioVolumePercent,
+                (unsigned long)AUDIO_DMA_BUF_COUNT, (unsigned long)AUDIO_DMA_BUF_LEN,
+                (unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE),
+                (int)AUDIO_TASK_CORE, (unsigned)AUDIO_TASK_PRIORITY);
 }
 
 // ============================================================
@@ -1043,10 +1197,19 @@ void printBootDiagnostics() {
                 digitalRead(IR_SENSOR_PIN),
                 irObstacleLevel == LOW ? "LOW" : "HIGH",
                 irBlocked ? "VAR" : "YOK");
-  Serial.printf("  [AUDIO] MAX98357A    : %s | API=%s | Ses=%%%u\n",
+  Serial.printf("  [AUDIO] MAX98357A    : %s | API=%s | %lu Hz | Ses=%%%u\n",
                 audioReady ? "HAZIR" : "BAGLANAMADI",
-                YESIL_USE_ESP_I2S_V3 ? "ESP_I2S_3x" : "driver_i2s_2x",
+                I2S_API_NAME,
+                (unsigned long)AUDIO_SAMPLE_RATE,
                 (unsigned)audioVolumePercent);
+  Serial.printf("  [AUDIO] DMA / Gorev  : %lux%lu (%lu ms) | Fade=%lu ms | Bosluk=%lu ms | Core=%d Prio=%u\n",
+                (unsigned long)AUDIO_DMA_BUF_COUNT,
+                (unsigned long)AUDIO_DMA_BUF_LEN,
+                (unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE),
+                (unsigned long)((AUDIO_FADE_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE),
+                (unsigned long)((AUDIO_SILENCE_BLOCKS * AUDIO_BLOCK_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE),
+                (int)AUDIO_TASK_CORE,
+                (unsigned)AUDIO_TASK_PRIORITY);
   Serial.println("==========================================================");
   printAudioClipInventory();
   Serial.println("[SERI] Komut listesi icin 'help' yazip Enter'a basin.");
@@ -1134,11 +1297,11 @@ input[type=range]{flex:1;accent-color:#178653}
   <div class="card">
     <h2>MAX98357A Ses Kontrolü</h2>
     <div class="row">
-      <span style="font-size:12px">Ses: <b id="volTxt">%68</b></span>
-      <input id="vol" type="range" min="0" max="100" value="68" oninput="volTxt.textContent='%'+this.value" onchange="setVol(this.value)">
+      <span style="font-size:12px">Ses: <b id="volTxt">%42</b></span>
+      <input id="vol" type="range" min="0" max="100" value="42" oninput="volTxt.textContent='%'+this.value" onchange="setVol(this.value)">
     </div>
     <div class="btns" style="margin-bottom:10px">
-      <button onclick="post('/audio-beep?freq=880&ms=200','880 Hz ton')">Ton Testi (880 Hz)</button>
+      <button onclick="post('/audio-beep?freq=1000&ms=1000','1000 Hz / 1 sn ton')">Ton Testi (1 kHz · 1 sn)</button>
       <button class="red" onclick="post('/audio-stop','Ses durduruldu')">Durdur</button>
     </div>
     <div class="btns" id="clips"></div>
@@ -1172,8 +1335,8 @@ async function refresh(){
     rfid.textContent=d.rfid.ok?('OK ('+d.rfid.versionReg+')'):('HATA ('+d.rfid.versionReg+')');
     lcd.textContent=d.lcd.ok?'OK':'Yanıt Yok';
     ir.textContent='raw='+s.irRaw+' aktif='+s.irActiveLevel+(s.irBlocked?' ENGEL':' TEMİZ');
-    aud.textContent=s.audioReady?(d.audio.i2sApi+(s.audioPlaying?' · ÇALIYOR':'')):'HAZIR DEĞİL';
-    audCnt.textContent=s.audioClipsPlayed+' / '+s.audioQueueDepth+' (son: '+(s.lastAudioClip||'-')+')';
+    aud.textContent=s.audioReady?(d.audio.i2sApi+' · '+d.audio.sampleRate+'Hz'+(s.audioPlaying?(' · ÇALIYOR: '+(s.audioActiveClip||'?')):'')):'HAZIR DEĞİL';
+    audCnt.textContent=s.audioClipsPlayed+' / '+s.audioQueueDepth+' | hata='+d.audio.writeErrors+' DMA='+d.audio.dmaBufCount+'x'+d.audio.dmaBufLen;
     opsCnt.textContent=s.rfidScansTotal+' / '+s.servosAuthorizedTotal+' / '+s.rejectionsTotal;
     sp.textContent=s.petAttached?'PWM OK':'YOK';
     sg.textContent=s.glassAttached?'PWM OK':'YOK';
@@ -1222,6 +1385,9 @@ void handleStatus() {
   json += "\"audioPlaying\":" + String(audioPlaying ? "true" : "false") + ",";
   json += "\"audioQueueDepth\":" + String((unsigned)getAudioQueueDepth()) + ",";
   json += "\"audioClipsPlayed\":" + String(audioClipsPlayed) + ",";
+  json += "\"audioWriteErrors\":" + String(audioWriteErrors) + ",";
+  json += "\"audioPartialWrites\":" + String(audioPartialWrites) + ",";
+  json += "\"audioActiveClip\":\"" + String(clipNameByIndex(activeAudioClipIndex)) + "\",";
   json += "\"lastAudioClip\":\"" + String(clipNameByIndex(lastAudioClipIndex)) + "\",";
   json += "\"wifiConnected\":" + String(wifiConn ? "true" : "false") + ",";
   json += "\"wifiReconnects\":" + String(wifiReconnects) + ",";
@@ -1331,17 +1497,31 @@ void handleDiagnostics() {
   json += "},";
 
   json += "\"audio\":{\"ok\":" + String(audioReady ? "true" : "false")
-       + ",\"module\":\"MAX98357A\",\"sampleRate\":16000"
+       + ",\"i2sReady\":" + String(audioReady ? "true" : "false")
+       + ",\"module\":\"MAX98357A\",\"sampleRate\":" + String((unsigned long)AUDIO_SAMPLE_RATE)
+       + ",\"bitsPerSample\":16,\"slotMode\":\"STEREO_DUPLICATED_MONO\""
        + ",\"bclkGpio\":25,\"lrcGpio\":26,\"dinGpio\":16"
        + ",\"volume\":" + String((unsigned)audioVolumePercent)
        + ",\"playing\":" + String(audioPlaying ? "true" : "false")
-       + ",\"queueDepth\":" + String((unsigned)getAudioQueueDepth())
+       + ",\"activeClip\":\"" + String(clipNameByIndex(activeAudioClipIndex))
+       + "\",\"queueDepth\":" + String((unsigned)getAudioQueueDepth())
+       + ",\"queueCapacity\":" + String((unsigned)AUDIO_QUEUE_LENGTH)
        + ",\"clipsPlayed\":" + String(audioClipsPlayed)
        + ",\"writeErrors\":" + String(audioWriteErrors)
+       + ",\"partialWrites\":" + String(audioPartialWrites)
+       + ",\"lastClipPeak\":" + String((unsigned)lastClipPeak)
+       + ",\"lastClipClamped\":" + String((unsigned)lastClipClamped)
+       + ",\"dmaBufCount\":" + String((unsigned long)AUDIO_DMA_BUF_COUNT)
+       + ",\"dmaBufLen\":" + String((unsigned long)AUDIO_DMA_BUF_LEN)
+       + ",\"dmaTotalMs\":" + String((unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE))
+       + ",\"fadeMs\":" + String((unsigned long)((AUDIO_FADE_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE))
+       + ",\"interClipSilenceMs\":" + String((unsigned long)((AUDIO_SILENCE_BLOCKS * AUDIO_BLOCK_SAMPLES * 1000UL) / AUDIO_SAMPLE_RATE))
+       + ",\"taskCore\":" + String((int)AUDIO_TASK_CORE)
+       + ",\"taskPriority\":" + String((unsigned)AUDIO_TASK_PRIORITY)
        + ",\"lastClip\":\"" + String(clipNameByIndex(lastAudioClipIndex))
        + "\",\"clipCount\":" + String((unsigned)PROMPT_COUNT)
        + ",\"promptFlashBytes\":" + String(getTotalPromptBytes())
-       + ",\"i2sApi\":\"" + String(YESIL_USE_ESP_I2S_V3 ? "ESP_I2S_3x" : "driver_i2s_2x") + "\"},";
+       + ",\"i2sApi\":\"" + String(I2S_API_NAME) + "\"},";
 
   json += "\"counters\":{\"rfidScans\":" + String(rfidScansTotal)
        + ",\"authorized\":" + String(servosAuthorizedTotal)
@@ -1418,20 +1598,30 @@ void handleAudioStop() {
   server.send(200, "application/json", "{\"ok\":true,\"stopped\":true}");
 }
 
-// Sentetik sinus test tonu: POST /audio-beep?freq=880&ms=180
+// Sentetik sinus test tonu: GET/POST /audio-beep?freq=1000&ms=1000&vol=30
 void handleAudioBeep() {
   sendCorsHeaders();
   if (!audioReady) {
     server.send(503, "application/json", "{\"ok\":false,\"error\":\"AUDIO_NOT_READY\"}");
     return;
   }
-  const int freq = server.hasArg("freq") ? constrain(server.arg("freq").toInt(), 120, 4000) : 880;
-  const int ms   = server.hasArg("ms")   ? constrain(server.arg("ms").toInt(), 40, 2000)   : 180;
-  queueTone((uint16_t)freq, (uint16_t)ms);
+  const int freq = server.hasArg("freq") ? constrain(server.arg("freq").toInt(), 120, 4000) : 1000;
+  const int ms   = server.hasArg("ms")   ? constrain(server.arg("ms").toInt(), 40, 3000)   : 1000;
+  uint8_t volOverride = 0xFF;
+  if (server.hasArg("vol")) {
+    volOverride = (uint8_t)constrain(server.arg("vol").toInt(), 0, 100);
+  }
+  const int effectiveVol = (volOverride <= 100)
+    ? (int)volOverride
+    : min((int)audioVolumePercent, (int)AUDIO_BEEP_MAX_VOL);
+  queueTone((uint16_t)freq, (uint16_t)ms, volOverride);
   recordEvent("I2S ton testi: " + String(freq) + " Hz / " + String(ms) + " ms");
   server.send(200, "application/json",
               "{\"ok\":true,\"queued\":true,\"freq\":" + String(freq)
-              + ",\"ms\":" + String(ms) + "}");
+              + ",\"ms\":" + String(ms)
+              + ",\"volume\":" + String(effectiveVol)
+              + ",\"queueDepth\":" + String((unsigned)getAudioQueueDepth())
+              + ",\"writeErrors\":" + String(audioWriteErrors) + "}");
 }
 
 void handleIrConfig() {
@@ -1763,14 +1953,27 @@ void processSerialCommand(String line) {
   }
 
   if (lower == "audio") {
-    Serial.printf("[AUDIO] ready=%s | playing=%s | vol=%%%u | queue=%u | played=%lu | errors=%lu | last=%s\n",
+    Serial.printf("[AUDIO] i2sReady=%s | api=%s | rate=%lu Hz | vol=%%%u | playing=%s | active=%s | last=%s\n",
                   audioReady ? "YES" : "NO",
-                  audioPlaying ? "YES" : "NO",
+                  I2S_API_NAME,
+                  (unsigned long)AUDIO_SAMPLE_RATE,
                   (unsigned)audioVolumePercent,
+                  audioPlaying ? "YES" : "NO",
+                  clipNameByIndex(activeAudioClipIndex),
+                  clipNameByIndex(lastAudioClipIndex));
+    Serial.printf("[AUDIO] dma=%lux%lu (%lu ms) | queue=%u/%u | played=%lu | writeErr=%lu | partial=%lu | peak=%u | clamp=%u | core=%d prio=%u\n",
+                  (unsigned long)AUDIO_DMA_BUF_COUNT,
+                  (unsigned long)AUDIO_DMA_BUF_LEN,
+                  (unsigned long)((AUDIO_DMA_BUF_COUNT * AUDIO_DMA_BUF_LEN * 1000UL) / AUDIO_SAMPLE_RATE),
                   (unsigned)getAudioQueueDepth(),
+                  (unsigned)AUDIO_QUEUE_LENGTH,
                   (unsigned long)audioClipsPlayed,
                   (unsigned long)audioWriteErrors,
-                  clipNameByIndex(lastAudioClipIndex));
+                  (unsigned long)audioPartialWrites,
+                  (unsigned)lastClipPeak,
+                  (unsigned)lastClipClamped,
+                  (int)AUDIO_TASK_CORE,
+                  (unsigned)AUDIO_TASK_PRIORITY);
     return;
   }
 
@@ -1808,21 +2011,22 @@ void processSerialCommand(String line) {
   }
 
   if (lower == "beep" || lower.startsWith("beep ")) {
-    int freq = 880;
-    int ms = 200;
+    int freq = 1000;
+    int ms = 1000;
     if (lower.startsWith("beep ")) {
       String args = lower.substring(5);
       args.trim();
       const int sp = args.indexOf(' ');
       if (sp > 0) {
         freq = constrain(args.substring(0, sp).toInt(), 120, 4000);
-        ms = constrain(args.substring(sp + 1).toInt(), 40, 2000);
+        ms = constrain(args.substring(sp + 1).toInt(), 40, 3000);
       } else {
         freq = constrain(args.toInt(), 120, 4000);
       }
     }
-    queueTone((uint16_t)freq, (uint16_t)ms);
-    Serial.printf("[AUDIO] Ton testi kuyrukta: %d Hz / %d ms\n", freq, ms);
+    const int effVol = min((int)audioVolumePercent, (int)AUDIO_BEEP_MAX_VOL);
+    queueTone((uint16_t)freq, (uint16_t)ms, 0xFF);
+    Serial.printf("[AUDIO] Ton testi kuyrukta: %d Hz / %d ms (dusuk seviye %%%d)\n", freq, ms, effVol);
     return;
   }
 
@@ -1964,6 +2168,7 @@ void setup() {
   server.on("/audio-config", HTTP_OPTIONS, handleOptions);
   server.on("/audio-stop", HTTP_POST, handleAudioStop);
   server.on("/audio-stop", HTTP_OPTIONS, handleOptions);
+  server.on("/audio-beep", HTTP_GET, handleAudioBeep);
   server.on("/audio-beep", HTTP_POST, handleAudioBeep);
   server.on("/audio-beep", HTTP_OPTIONS, handleOptions);
   server.on("/authorize", HTTP_POST, handleAuthorize);
