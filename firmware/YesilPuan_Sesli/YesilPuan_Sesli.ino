@@ -307,6 +307,12 @@ static String audioLastSource = "none";
 static String audioRequestClip = "";
 static uint32_t audioRequestSeq = 0;
 
+// Cift calmamasi icin son kuyruklanan anons bilgisi
+static volatile int8_t audioLastQueuedClip = -1;
+static volatile unsigned long audioLastQueuedAtMs = 0;
+static volatile int8_t audioActiveClip = -1;
+static const unsigned long AUDIO_DEDUPE_WINDOW_MS = 1500;
+
 // ============================================================
 // 6) YARDIMCI FONKSIYONLAR
 // ============================================================
@@ -598,6 +604,7 @@ void playFallbackPrompt(AudioPromptId promptId) {
   audioFallbackPlays++;
 
   if (audioMutex != nullptr) xSemaphoreTake(audioMutex, portMAX_DELAY);
+  audioActiveClip = (int8_t)promptId;
   audioPlaying = true;
   audioStopRequested = false;
   writeSilenceBlocks(stereoBuf, AUDIO_PREROLL_BLOCKS);
@@ -653,24 +660,29 @@ void playFallbackPrompt(AudioPromptId promptId) {
   writeSilenceBlocks(stereoBuf, AUDIO_SILENCE_BLOCKS);
 
   audioPlaying = false;
+  audioActiveClip = -1;
   if (audioMutex != nullptr) xSemaphoreGive(audioMutex);
 }
 
+static const uint8_t STREAM_AUDIO_OK = 0;
+static const uint8_t STREAM_AUDIO_PARTIAL = 1;
+static const uint8_t STREAM_AUDIO_FAILED = 2;
+
 // HTTPS'ten parca parca ham 16 kHz mono s16le PCM indirip dogrudan I2S'e yazar.
-// Basariliysa true, baglanti/sertifika/401/404/zaman asimi durumunda false doner.
-bool streamPromptFromServer(AudioPromptId promptId) {
-  if (!audioReady || promptId >= PROMPT_COUNT) return false;
+// STREAM_AUDIO_FAILED donerse hic ses calinmamistir; yalnizca bu durumda yerel yedek calinir.
+uint8_t streamPromptFromServer(AudioPromptId promptId) {
+  if (!audioReady || promptId >= PROMPT_COUNT) return STREAM_AUDIO_FAILED;
 
   if (WiFi.status() != WL_CONNECTED) {
     audioLastHttpStatus = -100;
     Serial.println("[AUDIO-HTTP] Wi-Fi bagli degil; yerel yedek sese geciliyor.");
-    return false;
+    return STREAM_AUDIO_FAILED;
   }
 
   if (!isServerConfigured()) {
     audioLastHttpStatus = -101;
     Serial.println("[AUDIO-HTTP] SERVER_BASE_URL veya DEVICE_AUDIO_KEY ayarlanmamis; yerel yedek sese geciliyor.");
-    return false;
+    return STREAM_AUDIO_FAILED;
   }
 
   syncNtpClockOnce();
@@ -701,7 +713,7 @@ bool streamPromptFromServer(AudioPromptId promptId) {
     Serial.print("[AUDIO-HTTP] clip=");
     Serial.print(PROMPT_NAMES[promptId]);
     Serial.println(" code=-102 (http.begin basarisiz)");
-    return false;
+    return STREAM_AUDIO_FAILED;
   }
 
   http.addHeader("X-Device-Key", DEVICE_AUDIO_KEY);
@@ -717,7 +729,7 @@ bool streamPromptFromServer(AudioPromptId promptId) {
   if (httpCode != HTTP_CODE_OK) {
     http.end();
     audioHttpsFailures++;
-    return false;
+    return STREAM_AUDIO_FAILED;
   }
 
   const int contentLength = http.getSize(); // -1 ise Content-Length yok
@@ -727,7 +739,7 @@ bool streamPromptFromServer(AudioPromptId promptId) {
   if (stream == nullptr) {
     http.end();
     audioHttpsFailures++;
-    return false;
+    return STREAM_AUDIO_FAILED;
   }
 
   static uint8_t rawChunk[AUDIO_HTTP_CHUNK_BYTES];
@@ -765,6 +777,7 @@ bool streamPromptFromServer(AudioPromptId promptId) {
             xSemaphoreTake(audioMutex, portMAX_DELAY);
             mutexHeld = true;
           }
+          audioActiveClip = (int8_t)promptId;
           audioPlaying = true;
           writeSilenceBlocks(stereoBuf, AUDIO_PREROLL_BLOCKS);
         }
@@ -859,6 +872,7 @@ bool streamPromptFromServer(AudioPromptId promptId) {
     }
     writeSilenceBlocks(stereoBuf, AUDIO_SILENCE_BLOCKS);
     audioPlaying = false;
+    audioActiveClip = -1;
     if (mutexHeld && audioMutex != nullptr) {
       xSemaphoreGive(audioMutex);
     }
@@ -868,11 +882,15 @@ bool streamPromptFromServer(AudioPromptId promptId) {
 
   if (ok || audioStopRequested) {
     audioHttpsSuccess++;
-    return true;
+    return STREAM_AUDIO_OK;
   }
 
   audioHttpsFailures++;
-  return false;
+  if (streamStarted) {
+    Serial.println("[AUDIO-HTTP] Akis yarida kesildi; cift okunmamasi icin yerel yedek tekrar calinmadi.");
+    return STREAM_AUDIO_PARTIAL;
+  }
+  return STREAM_AUDIO_FAILED;
 }
 
 // Donanim testi: 1000 Hz bip. Wi-Fi/sunucudan bagimsizdir.
@@ -927,6 +945,16 @@ void queueBeep(uint16_t freqHz, uint16_t durationMs) {
 
 void queueAudio(AudioPromptId promptId) {
   if (!audioReady || audioCmdQueue == nullptr || promptId >= PROMPT_COUNT) return;
+  const unsigned long now = millis();
+  // Ayni anons aktifken veya cok kisa sure icinde tekrar gelirse cift calmamasi icin yoksay.
+  if ((audioActiveClip == (int8_t)promptId && audioPlaying) ||
+      (audioLastQueuedClip == (int8_t)promptId && (now - audioLastQueuedAtMs) < AUDIO_DEDUPE_WINDOW_MS)) {
+    Serial.print("[AUDIO] Yinelenen istek yoksayildi: ");
+    Serial.println(PROMPT_NAMES[promptId]);
+    return;
+  }
+  audioLastQueuedClip = (int8_t)promptId;
+  audioLastQueuedAtMs = now;
   audioRequestClip = PROMPT_NAMES[promptId];
   audioRequestSeq++;
   AudioQueueCmd cmd = { AUDIO_CMD_CLIP, (uint8_t)promptId, 0, 0 };
@@ -955,7 +983,7 @@ void audioPlaybackTask(void* parameter) {
         playFallbackPrompt((AudioPromptId)cmd.promptId);
       } else {
         const AudioPromptId pid = (AudioPromptId)cmd.promptId;
-        if (!streamPromptFromServer(pid)) {
+        if (streamPromptFromServer(pid) == STREAM_AUDIO_FAILED) {
           playFallbackPrompt(pid);
         }
       }
