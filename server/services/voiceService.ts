@@ -236,6 +236,7 @@ export interface VoiceStudioState {
   style: string;
   volume: number;
   storageBackend: 'supabase' | 'local';
+  storageWarning: string | null;
   geminiConfigured: boolean;
   ttsModel: string;
   pcmFormat: { sampleRate: number; channels: number; bitDepth: number };
@@ -276,6 +277,25 @@ function storagePathFor(clipId: VoiceClipId, source: 'custom' | 'gemini'): strin
 
 function getVoiceBucket(): string {
   return env.supabaseVoiceBucket || 'voice-clips';
+}
+
+const MISSING_SUPABASE_SCHEMA_WARNING =
+  'Supabase ses tabloları veya "voice-clips" kovası henüz oluşturulmamış. Kalıcı depolama için Supabase SQL Editor\'da supabase/migrations/20261224_voice_clips_storage.sql dosyasını çalıştırın. Şu an geçici olarak yerel disk kullanılıyor.';
+
+interface SupabaseLikeError {
+  code?: unknown;
+  statusCode?: unknown;
+  message?: unknown;
+  details?: unknown;
+}
+
+export function isMissingSupabaseVoiceSchemaError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as SupabaseLikeError;
+  const code = typeof e.code === 'string' ? e.code : '';
+  const msg = `${typeof e.message === 'string' ? e.message : ''} ${typeof e.details === 'string' ? e.details : ''}`;
+  if (code === 'PGRST205' || code === '42P01' || code === 'PGRST204') return true;
+  return /could not find the table|relation .* does not exist|schema cache|bucket not found/i.test(msg);
 }
 
 function isSupabaseStorageActive(): boolean {
@@ -429,12 +449,13 @@ function safeFileInDir(dir: string, fileName: string | null): string | null {
   return fs.existsSync(full) ? full : null;
 }
 
-async function fetchSupabaseVoiceSnapshot(): Promise<{
-  settings: SupabaseVoiceSettingsRow | null;
-  assets: Map<string, SupabaseVoiceClipRow>;
-} | null> {
+async function fetchSupabaseVoiceSnapshot(): Promise<
+  | { status: 'ok'; settings: SupabaseVoiceSettingsRow | null; assets: Map<string, SupabaseVoiceClipRow> }
+  | { status: 'unconfigured' }
+  | { status: 'schema_missing'; warning: string }
+> {
   const sb = getSupabaseAdmin();
-  if (!sb) return null;
+  if (!sb) return { status: 'unconfigured' };
 
   const [settingsRes, assetsRes] = await Promise.all([
     sb.from('voice_studio_settings').select('*').eq('id', 1).maybeSingle(),
@@ -442,9 +463,15 @@ async function fetchSupabaseVoiceSnapshot(): Promise<{
   ]);
 
   if (settingsRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(settingsRes.error)) {
+      return { status: 'schema_missing', warning: MISSING_SUPABASE_SCHEMA_WARNING };
+    }
     throw new Error(`Supabase ses ayarları okunamadı: ${settingsRes.error.message}`);
   }
   if (assetsRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(assetsRes.error)) {
+      return { status: 'schema_missing', warning: MISSING_SUPABASE_SCHEMA_WARNING };
+    }
     throw new Error(`Supabase ses kayıtları okunamadı: ${assetsRes.error.message}`);
   }
 
@@ -453,6 +480,7 @@ async function fetchSupabaseVoiceSnapshot(): Promise<{
     assets.set(`${row.clip_id}:${row.source}`, row);
   }
   return {
+    status: 'ok',
     settings: (settingsRes.data as SupabaseVoiceSettingsRow | null) ?? null,
     assets,
   };
@@ -464,9 +492,9 @@ async function uploadClipToSupabase(
   wavBuffer: Buffer,
   durationMs: number,
   extra: { geminiCacheKey?: string | null; promptText?: string | null } = {}
-): Promise<void> {
+): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return;
+  if (!sb) return false;
   const storagePath = storagePathFor(clipId, source);
   const bucket = getVoiceBucket();
 
@@ -476,6 +504,7 @@ async function uploadClipToSupabase(
     cacheControl: 'no-store',
   });
   if (uploadRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(uploadRes.error)) return false;
     throw new Error(`Supabase Storage yükleme hatası (${bucket}/${storagePath}): ${uploadRes.error.message}`);
   }
 
@@ -497,16 +526,18 @@ async function uploadClipToSupabase(
     { onConflict: 'clip_id,source' }
   );
   if (upsertRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(upsertRes.error)) return false;
     throw new Error(`Supabase ses meta kaydı hatası: ${upsertRes.error.message}`);
   }
+  return true;
 }
 
 async function downloadClipFromSupabase(
   clipId: VoiceClipId,
   source: 'custom' | 'gemini'
-): Promise<Buffer | null> {
+): Promise<{ status: 'ok'; buffer: Buffer } | { status: 'missing' } | { status: 'schema_missing' }> {
   const sb = getSupabaseAdmin();
-  if (!sb) return null;
+  if (!sb) return { status: 'schema_missing' };
 
   const metaRes = await sb
     .from('voice_clip_assets')
@@ -516,19 +547,21 @@ async function downloadClipFromSupabase(
     .maybeSingle();
 
   if (metaRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(metaRes.error)) return { status: 'schema_missing' };
     throw new Error(`Supabase ses meta sorgusu hatası: ${metaRes.error.message}`);
   }
-  if (!metaRes.data?.storage_path) return null;
+  if (!metaRes.data?.storage_path) return { status: 'missing' };
 
   const dlRes = await sb.storage.from(getVoiceBucket()).download(metaRes.data.storage_path);
   if (dlRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(dlRes.error)) return { status: 'schema_missing' };
     const msg = dlRes.error.message || '';
-    if (msg.toLowerCase().includes('not found') || msg.includes('404')) return null;
+    if (msg.toLowerCase().includes('not found') || msg.includes('404')) return { status: 'missing' };
     throw new Error(`Supabase Storage indirme hatası: ${msg}`);
   }
-  if (!dlRes.data) return null;
+  if (!dlRes.data) return { status: 'missing' };
   const arr = await dlRes.data.arrayBuffer();
-  return Buffer.from(arr);
+  return { status: 'ok', buffer: Buffer.from(arr) };
 }
 
 async function deleteClipFromSupabase(clipId: VoiceClipId, source: 'custom' | 'gemini'): Promise<void> {
@@ -538,8 +571,11 @@ async function deleteClipFromSupabase(clipId: VoiceClipId, source: 'custom' | 'g
   const bucket = getVoiceBucket();
 
   const rmRes = await sb.storage.from(bucket).remove([storagePath]);
-  if (rmRes.error && !rmRes.error.message.toLowerCase().includes('not found')) {
-    throw new Error(`Supabase Storage silme hatası: ${rmRes.error.message}`);
+  if (rmRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(rmRes.error)) return;
+    if (!rmRes.error.message.toLowerCase().includes('not found')) {
+      throw new Error(`Supabase Storage silme hatası: ${rmRes.error.message}`);
+    }
   }
   const delRes = await sb
     .from('voice_clip_assets')
@@ -547,6 +583,7 @@ async function deleteClipFromSupabase(clipId: VoiceClipId, source: 'custom' | 'g
     .eq('clip_id', clipId)
     .eq('source', source);
   if (delRes.error) {
+    if (isMissingSupabaseVoiceSchemaError(delRes.error)) return;
     throw new Error(`Supabase ses meta silme hatası: ${delRes.error.message}`);
   }
 }
@@ -571,6 +608,7 @@ async function persistSettingsToSupabase(cfg: StoredVoiceConfig): Promise<void> 
     { onConflict: 'id' }
   );
   if (error) {
+    if (isMissingSupabaseVoiceSchemaError(error)) return;
     throw new Error(`Supabase ses ayarları kaydedilemedi: ${error.message}`);
   }
 }
@@ -578,12 +616,18 @@ async function persistSettingsToSupabase(cfg: StoredVoiceConfig): Promise<void> 
 async function loadEffectiveConfig(): Promise<{
   cfg: StoredVoiceConfig;
   storageBackend: 'supabase' | 'local';
+  storageWarning: string | null;
   supabaseAssets: Map<string, SupabaseVoiceClipRow> | null;
 }> {
   const cfg = readLocalConfig();
   const snap = await fetchSupabaseVoiceSnapshot();
-  if (!snap) {
-    return { cfg, storageBackend: 'local', supabaseAssets: null };
+  if (snap.status !== 'ok') {
+    return {
+      cfg,
+      storageBackend: 'local',
+      storageWarning: snap.status === 'schema_missing' ? snap.warning : null,
+      supabaseAssets: null,
+    };
   }
 
   if (snap.settings) {
@@ -608,11 +652,11 @@ async function loadEffectiveConfig(): Promise<{
     cfg.updatedAt = snap.settings.updated_at || cfg.updatedAt;
   }
 
-  return { cfg, storageBackend: 'supabase', supabaseAssets: snap.assets };
+  return { cfg, storageBackend: 'supabase', storageWarning: null, supabaseAssets: snap.assets };
 }
 
 export async function getVoiceStudioState(): Promise<VoiceStudioState> {
-  const { cfg, storageBackend, supabaseAssets } = await loadEffectiveConfig();
+  const { cfg, storageBackend, storageWarning, supabaseAssets } = await loadEffectiveConfig();
   const { geminiDir, customDir } = getPaths();
 
   let bundledReadyCount = 0;
@@ -710,6 +754,7 @@ export async function getVoiceStudioState(): Promise<VoiceStudioState> {
     style: cfg.style,
     volume: cfg.volume,
     storageBackend,
+    storageWarning,
     geminiConfigured: Boolean(env.geminiApiKey),
     ttsModel: GEMINI_TTS_MODEL,
     pcmFormat: {
@@ -796,7 +841,10 @@ async function readStoredClipWav(
   source: 'custom' | 'gemini'
 ): Promise<Buffer | null> {
   if (isSupabaseStorageActive()) {
-    return downloadClipFromSupabase(clipId, source);
+    const res = await downloadClipFromSupabase(clipId, source);
+    if (res.status === 'ok') return res.buffer;
+    if (res.status === 'missing') return null;
+    // Only fall back to local disk when Supabase schema/bucket has not been migrated yet.
   }
   const cfg = readLocalConfig();
   const entry = cfg.clips[clipId];
@@ -827,8 +875,8 @@ export async function getOrGenerateGeminiClip(
       if (row && row.gemini_cache_key === expectedKey) {
         try {
           const existing = await downloadClipFromSupabase(clipId, 'gemini');
-          if (existing) {
-            const converted = convertWavTo16kMonoWavAndPcm(existing);
+          if (existing.status === 'ok') {
+            const converted = convertWavTo16kMonoWavAndPcm(existing.buffer);
             return {
               ok: true,
               buffer: converted.wav,

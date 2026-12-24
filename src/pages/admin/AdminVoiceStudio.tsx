@@ -147,11 +147,23 @@ export const AdminVoiceStudio: React.FC = () => {
       api.get<{ config: { wemos_ip: string } }>('/api/admin/device-config').catch(() => null),
     ])
       .then(([voiceState, devCfg]) => {
+        if (!voiceState || !Array.isArray(voiceState.clips) || voiceState.clips.length === 0 || !voiceState.summary) {
+          throw new Error('Ses stüdyosu yanıtı geçersiz veya eksik döndü.');
+        }
         setState(voiceState);
         syncDraftsFromState(voiceState);
         if (devCfg?.config?.wemos_ip) setWemosIp(devCfg.config.wemos_ip);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Ses stüdyosu yüklenemedi.'))
+      .catch((err) => {
+        setState(null);
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : 'Ses stüdyosu yüklenemedi.'
+        );
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -535,7 +547,24 @@ export const AdminVoiceStudio: React.FC = () => {
     }
   };
 
-  if (loading || !state) return <LoadingSkeleton rows={5} />;
+  if (loading) return <LoadingSkeleton rows={5} />;
+
+  if (!state) {
+    return (
+      <div className="space-y-4 animate-page-enter">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#19372A]">Ses Stüdyosu</h1>
+          <p className="text-sm text-[#718277] mt-0.5">
+            Ses stüdyosu durumu sunucudan alınamadı.
+          </p>
+        </div>
+        <ErrorBanner
+          message={error || 'Ses stüdyosu yüklenemedi. Oturumunuzu veya sunucu bağlantısını kontrol edip tekrar deneyin.'}
+          onRetry={load}
+        />
+      </div>
+    );
+  }
 
   const activeWizardClip = state.clips[wizardIndex] ?? state.clips[0];
 
@@ -548,7 +577,7 @@ export const AdminVoiceStudio: React.FC = () => {
             MP3/WAV yükleyin, mikrofonla kaydedin veya Gemini ile üretin. Tüm sesler 16 kHz mono 16-bit WAV olarak kaydedilir ve ESP32 doğrudan <code>/api/device/audio/:clip</code> üzerinden HTTPS ile indirip çalar (sunucuda ffmpeg gerekmez).
           </p>
           <p className="text-xs text-[#178653] font-semibold mt-1">
-            Depolama: {state.storageBackend === 'supabase' ? 'Supabase Storage (voice-clips)' : 'Yerel Disk (Supabase yapılandırılmadı)'} · Cihaz API hazır: {state.summary.deviceReadyCount ?? 0}/{state.summary.totalClips}
+            Depolama: {state.storageBackend === 'supabase' ? 'Supabase Storage (voice-clips)' : state.storageWarning ? 'Yerel Disk (Supabase migration bekleniyor)' : 'Yerel Disk (Supabase yapılandırılmadı)'} · Cihaz API hazır: {state.summary.deviceReadyCount ?? 0}/{state.summary.totalClips}
           </p>
         </div>
 
@@ -574,10 +603,19 @@ export const AdminVoiceStudio: React.FC = () => {
         </div>
       </div>
 
-      {error && <ErrorBanner message={error} />}
+      {error && <ErrorBanner message={error} onRetry={load} />}
       {statusMsg && (
         <div className="p-3.5 rounded-xl bg-[#E8F5EC] border border-[#29B56F]/40 text-xs sm:text-sm text-[#19372A]">
           {statusMsg}
+        </div>
+      )}
+
+      {state.storageWarning && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#E9A23B]/15 border border-[#E9A23B]/45 text-xs text-[#19372A]"
+        >
+          <strong>Depolama Uyarısı:</strong> {state.storageWarning}
         </div>
       )}
 

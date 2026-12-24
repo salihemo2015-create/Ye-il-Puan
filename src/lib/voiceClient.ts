@@ -64,6 +64,7 @@ export interface VoiceStudioState {
   style: string;
   volume: number;
   storageBackend?: 'supabase' | 'local';
+  storageWarning?: string | null;
   geminiConfigured: boolean;
   ttsModel: string;
   pcmFormat?: { sampleRate: number; channels: number; bitDepth: number };

@@ -9,6 +9,7 @@ import {
   computeGeminiCacheKey,
   deleteCustomClipAudio,
   getBundledClipPath,
+  isMissingSupabaseVoiceSchemaError,
   isValidVoiceClipId,
   normalizeCustomAudioMime,
   resolveDeviceClipPcm,
@@ -109,3 +110,34 @@ test('normalizeCustomAudioMime accepts only WAV and rejects non-WAV uploads', ()
   assert.equal(normalizeCustomAudioMime('audio/webm;codecs=opus'), null);
   assert.equal(normalizeCustomAudioMime('text/plain'), null);
 });
+
+test('isMissingSupabaseVoiceSchemaError detects missing tables/buckets without masking real errors', () => {
+  assert.equal(
+    isMissingSupabaseVoiceSchemaError({
+      code: 'PGRST205',
+      message: "Could not find the table 'public.voice_studio_settings' in the schema cache",
+    }),
+    true
+  );
+  assert.equal(
+    isMissingSupabaseVoiceSchemaError({
+      code: '42P01',
+      message: 'relation "public.voice_clip_assets" does not exist',
+    }),
+    true
+  );
+  assert.equal(
+    isMissingSupabaseVoiceSchemaError({ message: 'Bucket not found' }),
+    true
+  );
+  assert.equal(
+    isMissingSupabaseVoiceSchemaError({ code: '42501', message: 'permission denied for table voice_clip_assets' }),
+    false
+  );
+  assert.equal(
+    isMissingSupabaseVoiceSchemaError({ message: 'Invalid API key' }),
+    false
+  );
+  assert.equal(isMissingSupabaseVoiceSchemaError(null), false);
+});
+
